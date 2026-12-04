@@ -54,7 +54,7 @@ on the phone, start the video, press a button and the video plays on the TV. The
 | **🛡 with a number** | Shows up when the app blocked popups or jumps to other sites on this page. Tap it to see which ones and open one, if you needed it. |
 | **★** | Your favourite sites. Filled if the open page is already a favourite. |
 | **Kodi bar** (at the bottom) | Always there, as soon as the app knows where Kodi is. It shows what is playing, with the time, play/pause and a thin line at the bottom that moves forward. The dot next to the status is lit if Kodi answers. If Kodi is on but idle it says *On, nothing playing*; if it is off or not answering there is the **⏻** button to turn the TV on. The button on the right, or a tap on the bar, opens the remote with the queue. |
-| **⋮** | A small menu: *Remote*, *Kodi queue*, *Home page*, *Settings* (where Kodi is, power on, next episodes, history, shade, backup, language, Kodi log, guide, version). |
+| **⋮** | A small menu: *Remote*, *Kodi queue*, *Home page*, *Settings* (where Kodi is, power on, next episodes, history, shade, backup, language, Kodi log, report a problem, guide, version). |
 | **Send to Kodi** | Plays the page's video on the TV right away. It shows up at the bottom right, over the site, only when a video starts on the page. |
 | **+** (queue: the round icon with lines and a +, next to *Send to Kodi*) | Puts the video at the end of Kodi's queue, without interrupting what you are watching. Long-press it to open the queue. |
 
@@ -383,6 +383,11 @@ If **Playback failed** appears on the TV or the video doesn't start:
    as for ⏻).
 2. Press **Share** and send it wherever you need (WhatsApp, email, a GitHub issue…), together with the name
    of the site and the episode.
+
+If it's the app that shows an error or closes by itself, press **⋮ → Settings → Report a problem**: it holds the
+app's latest errors, and **Share** sends them together with the Kodi log (if the Fire TV answers). Passwords, cookies
+and the tokens in video links are removed. After an unexpected close the app offers it by itself on the next start; **Clear** empties
+the log.
 
 ---
 
