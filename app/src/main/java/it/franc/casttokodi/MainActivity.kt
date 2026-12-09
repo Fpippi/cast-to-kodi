@@ -402,6 +402,7 @@ class MainActivity : Activity() {
         openRemote(intent)
         openFromWidget(intent)
         checkUpdate()
+        offerCrashReport()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -1273,7 +1274,7 @@ class MainActivity : Activity() {
                 done { notice(tr("Kodi non ha accettato il video", "Kodi didn't accept the video"), e.message.orEmpty()) }
                 return@thread
             } catch (e: Exception) {
-                done { notice(tr("Errore", "Error"), e.message.orEmpty()) }
+                done { notice(tr("Errore", "Error"), e.message.orEmpty(), e) }
                 return@thread
             }
             done {
@@ -1291,7 +1292,7 @@ class MainActivity : Activity() {
                         recordSent(episode, pageUri.host.orEmpty(), file, playing, video, page)
                         if (loadShows().none { it.key == episode.key }) notice(tr("Continua a guardare non ha salvato", "Keep watching didn't save"), tr("Serie non ritrovata dopo il salvataggio\n\n$page", "Series not found after saving\n\n$page"))
                     } catch (e: Exception) {
-                        notice(tr("Continua a guardare non ha salvato", "Keep watching didn't save"), "$e\n\n$page")
+                        notice(tr("Continua a guardare non ha salvato", "Keep watching didn't save"), "$e\n\n$page", e)
                     }
                 } else if (historyOn() && domainOf(pageUri.host).startsWith("animeunity.")) {
                     notice(tr("Continua a guardare non ha salvato", "Keep watching didn't save"), tr("Episodio: ${episode != null}, video: ${file != null}\n\n$page", "Episode: ${episode != null}, video: ${file != null}\n\n$page"))
@@ -1799,7 +1800,7 @@ class MainActivity : Activity() {
                 runOnUiThread { askLogin(host, login, wrong = login != null) { onKodi(work, done, it) } }
                 return@thread
             } catch (e: Exception) {
-                runOnUiThread { notice(tr("Kodi non ha risposto", "Kodi didn't answer"), e.message.orEmpty()) }
+                runOnUiThread { notice(tr("Kodi non ha risposto", "Kodi didn't answer"), e.message.orEmpty(), e) }
                 return@thread
             }
             runOnUiThread {
@@ -2555,6 +2556,8 @@ class MainActivity : Activity() {
             settingsHeading(tr("Aiuto", "Help")),
             settingsRow(it.franc.casttokodi.R.drawable.ic_article, tr("Log di Kodi", "Kodi log"), tr("Le ultime righe, da condividere se un video non parte", "The last lines, to share if a video won't start"),
                 then { showKodiLog() }),
+            settingsRow(it.franc.casttokodi.R.drawable.ic_bug_report, tr("Segnala un problema", "Report a problem"), problemLabel(),
+                then { showProblemReport() }),
             settingsRow(it.franc.casttokodi.R.drawable.ic_help, tr("Come si usa", "How to use it"), tr("La guida passo passo", "The step-by-step guide"),
                 then { open(TUTORIAL) }),
             settingsRow(it.franc.casttokodi.R.drawable.ic_info, tr("Versione ${installedVersion()}", "Version ${installedVersion()}"), tr("Tocca per cercare aggiornamenti", "Tap to check for updates"),
@@ -3591,6 +3594,68 @@ class MainActivity : Activity() {
         }
     }
 
+    // Riga di Segnala un problema nelle Impostazioni: quanti errori ci sono nel diario
+    private fun problemLabel(): String {
+        return when (val count = logCount(ErrorLog.read())) {
+            0 -> tr("Nessun errore registrato", "No errors recorded")
+            1 -> tr("1 errore registrato: condividilo con il log di Kodi", "1 error recorded: share it with the Kodi log")
+            else -> tr("$count errori registrati: condividili con il log di Kodi", "$count errors recorded: share them with the Kodi log")
+        }
+    }
+
+    // Dopo una chiusura improvvisa, al primo avvio dopo: la si può segnalare subito
+    private fun offerCrashReport() {
+        if (!ErrorLog.takeCrash()) return
+        AlertDialog.Builder(this)
+            .setTitle(tr("L'app si è chiusa da sola", "The app closed by itself"))
+            .setMessage(tr("L'ultima volta Couch Cast si è chiuso all'improvviso. Il motivo è nel diario degli errori: condividilo per farlo correggere.", "Last time Couch Cast closed unexpectedly. The reason is in the error log: share it to get it fixed."))
+            .setPositiveButton(tr("Segnala", "Report")) { _, _ -> showProblemReport() }
+            .setNegativeButton(tr("Chiudi", "Close"), null)
+            .show()
+    }
+
+    // Segnala un problema: il diario degli errori dell'app e, se la Fire TV risponde in ADB, il log di Kodi, in un
+    // testo solo da condividere. Password, cookie e token dei video li toglie scrubLog.
+    private fun showProblemReport() {
+        val log = ErrorLog.read()
+        AlertDialog.Builder(this)
+            .setTitle(tr("Segnala un problema", "Report a problem"))
+            .setMessage(log.trim().ifEmpty { tr("Nessun errore registrato.", "No errors recorded.") } + "\n\n" +
+                tr("Condividi aggiunge il log di Kodi, se la Fire TV risponde. Password, cookie e token dei link dei video non ci sono.", "Share adds the Kodi log, if the Fire TV answers. Passwords, cookies and the tokens in video links are left out."))
+            .setPositiveButton(tr("Condividi", "Share")) { _, _ -> shareProblemReport(log) }
+            .setNeutralButton(tr("Svuota", "Clear")) { _, _ ->
+                ErrorLog.clear()
+                toast(tr("Diario degli errori svuotato", "Error log cleared"))
+            }
+            .setNegativeButton(tr("Chiudi", "Close"), null)
+            .show()
+    }
+
+    private fun shareProblemReport(log: String) {
+        val ip = prefs.getString("adbHost", null) ?: adbHost(prefs.getString("host", "").orEmpty())
+        toast(tr("Preparo la segnalazione…", "Preparing the report…"))
+        thread {
+            var problem: String? = null
+            val kodiLog = if (ip.isBlank()) {
+                problem = tr("Kodi non ancora scelto", "Kodi not chosen yet")
+                null
+            } else try {
+                // Niente avviso "Conferma sulla TV" qui: se la Fire TV chiede il consenso, il log si legge dalla riga Log di Kodi
+                adbShell(ip, adbKeys(), ADB_KEY_NAME, KODI_LOG, onConfirm = {}, confirmTimeout = 5000)
+            } catch (e: Exception) {
+                problem = tr("la Fire TV non risponde a $ip: ${e.message ?: e.javaClass.simpleName}", "the Fire TV doesn't answer at $ip: ${e.message ?: e.javaClass.simpleName}")
+                null
+            }
+            val report = problemReport(installedVersion(), Build.VERSION.SDK_INT, log, kodiLog, problem)
+            runOnUiThread {
+                val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                    .putExtra(Intent.EXTRA_SUBJECT, tr("Couch Cast: segnalazione", "Couch Cast: problem report"))
+                    .putExtra(Intent.EXTRA_TEXT, report)
+                startActivity(Intent.createChooser(send, tr("Condividi la segnalazione", "Share the report")))
+            }
+        }
+    }
+
     // Utente, password nascosta e "Mostra password", già compilati con login se c'è
     private fun loginFields(login: Pair<String, String>?): Triple<EditText, EditText, CheckBox> {
         val user = EditText(this).apply {
@@ -3994,7 +4059,7 @@ class MainActivity : Activity() {
             try {
                 writeBackupTo(uri, parts)
             } catch (e: Exception) {
-                runOnUiThread { notice(tr("Backup non salvato", "Backup not saved"), tr("Non riesco a scrivere il file (${e.message ?: e.javaClass.simpleName}). Prova a sceglierne un altro, per esempio in Download.", "Can't write the file (${e.message ?: e.javaClass.simpleName}). Try another one, for example in Downloads.")) }
+                runOnUiThread { notice(tr("Backup non salvato", "Backup not saved"), tr("Non riesco a scrivere il file (${e.message ?: e.javaClass.simpleName}). Prova a sceglierne un altro, per esempio in Download.", "Can't write the file (${e.message ?: e.javaClass.simpleName}). Try another one, for example in Downloads."), e) }
                 return@thread
             }
             forgetAutoBackup(keep = if (weekly) uri else null)
@@ -4048,7 +4113,7 @@ class MainActivity : Activity() {
             val backup = try {
                 (contentResolver.openInputStream(uri) ?: throw IOException(tr("Non riesco ad aprire il file", "Can't open the file"))).use { readBackup(it) }
             } catch (e: Exception) {
-                runOnUiThread { notice(tr("Ripristino non riuscito", "Restore failed"), tr("${e.message ?: "Il file non si legge"}.\n\nScegli un file salvato da Couch Cast con Salva un backup.", "${e.message ?: "The file can't be read"}.\n\nChoose a file saved by Couch Cast with Save a backup.")) }
+                runOnUiThread { notice(tr("Ripristino non riuscito", "Restore failed"), tr("${e.message ?: "Il file non si legge"}.\n\nScegli un file salvato da Couch Cast con Salva un backup.", "${e.message ?: "The file can't be read"}.\n\nChoose a file saved by Couch Cast with Save a backup."), e) }
                 return@thread
             }
             runOnUiThread { showRestore(backup, name) }
@@ -5216,8 +5281,10 @@ class MainActivity : Activity() {
 
     private fun attr(id: Int): Int = TypedValue().also { theme.resolveAttribute(id, it, true) }.resourceId
 
-    // Per i messaggi lunghi o importanti: un toast sparisce prima di averlo letto
-    private fun notice(title: String, message: String) {
+    // Per i messaggi lunghi o importanti: un toast sparisce prima di averlo letto. Finisce anche nel diario degli
+    // errori (con lo stack se c'è error), che Impostazioni → Segnala un problema condivide
+    private fun notice(title: String, message: String, error: Throwable? = null) {
+        ErrorLog.record(title, message, error)
         AlertDialog.Builder(this)
             .setTitle(title)
             .setMessage(message)

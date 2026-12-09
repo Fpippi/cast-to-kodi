@@ -12,7 +12,9 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- usesCleartextTraffic: Kodi espone l'API JSON-RPC solo in HTTP sulla rete locale -->
+    <!-- CouchCastApp: tiene il diario degli errori, anche delle chiusure improvvise (ErrorLog.kt) -->
     <application
+        android:name=".CouchCastApp"
         android:icon="@mipmap/ic_launcher"
         android:label="Couch Cast"
         android:theme="@style/App"
