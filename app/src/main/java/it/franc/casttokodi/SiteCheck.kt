@@ -59,10 +59,11 @@ data class PageProbe(
 
 // Il risultato di PAGE_PROBE_JS così come lo dà evaluateJavascript (già tolto dalla stringa JSON). null se non si legge
 fun parseProbe(json: String?): PageProbe? {
-    val o = runCatching { JSONObject(json ?: return null) }.getOrNull() ?: return null
+    if (json == null) return null
+    val o = runCatching { JSONObject(json) }.getOrNull() ?: return null
     if (o.has("error")) return null
     fun list(name: String) = o.optJSONArray(name)?.let { a -> List(a.length()) { a.optString(it) } }.orEmpty()
-    val counts = o.optJSONObject("counts")?.let { c -> c.keySet().associateWith { c.optInt(it) } }.orEmpty()
+    val counts = o.optJSONObject("counts")?.let { c -> c.keys().asSequence().associateWith { key -> c.optInt(key) } }.orEmpty()
     return PageProbe(
         o.optString("path"), o.optString("title"), o.optBoolean("challenge"), counts.toSortedMap(),
         list("attributes"), list("anime"), o.optInt("episodes", -1), list("frames"), o.optString("master"), o.optInt("length"),
