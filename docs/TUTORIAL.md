@@ -378,6 +378,11 @@ sono gli ultimi errori dell'app, e **Condividi** li manda insieme al log di Kodi
 cookie e token dei link dei video vengono tolti. Dopo una chiusura improvvisa l'app lo propone da sola al primo avvio; **Svuota**
 cancella il diario.
 
+I siti cambiano spesso le loro pagine. Se una funzione che le legge (Riprendi su Kodi, ⏭ a coda finita, episodi
+successivi, numero dell'episodio in Continua a guardare) non trova più quello che cerca, compare l'avviso **il sito è
+cambiato**: dice quale funzione si è fermata, e **Segnala** apre il diario, che ha già scritto cosa c'era nella pagina.
+Intanto avvia il player e usa **Manda a Kodi** o **+ Coda**, che funzionano lo stesso.
+
 ---
 
 ## 10. Aggiornare l'app e fare un backup

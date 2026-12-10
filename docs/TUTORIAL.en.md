@@ -389,6 +389,11 @@ app's latest errors, and **Share** sends them together with the Kodi log (if the
 and the tokens in video links are removed. After an unexpected close the app offers it by itself on the next start; **Clear** empties
 the log.
 
+Sites often change their pages. If a feature that reads them (Resume on Kodi, ⏭ at the end of the queue, next
+episodes, the episode number in Continue watching) can't find what it looks for any more, the **the site has changed**
+notice appears: it says which feature stopped, and **Report** opens the log, which already has what was on the page.
+Meanwhile start the player and use **Send to Kodi** or **+ Queue**, which still work.
+
 ---
 
 ## 10. Update the app and make a backup

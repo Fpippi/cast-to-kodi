@@ -1392,12 +1392,16 @@ class MainActivity : Activity() {
         if (web.url != page) return
         val base = uri.path.orEmpty().trimEnd('/').substringBeforeLast('/')
         web.evaluateJavascript(NEXT_EPISODES_JS.replace("COUNT", count.toString())) { result ->
-            val reply = (JSONTokener(result).nextValue() as? String)?.let { JSONObject(it) }
-            val next = reply?.optJSONArray("next")
-            if (next == null || next.length() == 0) {
-                toast(if (reply?.has("next") == true) tr("Era l'ultimo episodio", "That was the last episode") else tr("Episodio successivo non trovato: usa + Coda", "Next episode not found: use + Queue"))
+            val reply = runCatching { (JSONTokener(result).nextValue() as? String)?.let { JSONObject(it) } }.getOrNull()
+            // #174: se la pagina non ha più la struttura che l'app conosce lo si dice, invece di "non trovato"
+            nextEpisodesProblem(reply)?.let { problem ->
+                checkSiteChange(web, page, autoQueueFeature(), problem) { changed ->
+                    if (!changed) toast(tr("Episodio successivo non trovato: usa + Coda", "Next episode not found: use + Queue"))
+                }
                 return@evaluateJavascript
             }
+            val next = reply!!.getJSONArray("next")
+            if (next.length() == 0) return@evaluateJavascript toast(tr("Era l'ultimo episodio", "That was the last episode"))
             val queuedNumbers = mutableListOf<String>()
             fun queueAt(i: Int) {
                 if (i >= next.length()) {
@@ -1407,10 +1411,12 @@ class MainActivity : Activity() {
                 val episode = next.getJSONObject(i)
                 val number = episode.optString("number")
                 val embed = episode.optString("embed").takeIf { it.startsWith("http") }
-                    ?: return notice(tr("Episodio $number non messo in coda", "Episode $number not queued"), tr("Non ho trovato il suo player sulla pagina. Aprilo e usa + Coda.", "Couldn't find its player on the page. Open it and use + Queue."))
-                resolveVixCloud(embed, userAgent) { stream ->
+                    ?: return checkSiteChange(web.takeIf { it.url == page }, page, autoQueueFeature(), "embed") { changed ->
+                        if (!changed) notice(tr("Episodio $number non messo in coda", "Episode $number not queued"), tr("Non ho trovato il suo player sulla pagina. Aprilo e usa + Coda.", "Couldn't find its player on the page. Open it and use + Queue."))
+                    }
+                resolveVixCloud(embed, userAgent, feature = autoQueueFeature()) { stream, changed ->
                     if (stream == null) {
-                        notice(tr("Episodio $number non messo in coda", "Episode $number not queued"), tr("Non ho trovato il link del video. Aprilo e usa + Coda.", "Couldn't find the video link. Open it and use + Queue."))
+                        if (!changed) notice(tr("Episodio $number non messo in coda", "Episode $number not queued"), tr("Non ho trovato il link del video. Aprilo e usa + Coda.", "Couldn't find the video link. Open it and use + Queue."))
                         return@resolveVixCloud
                     }
                     thread {
@@ -1441,18 +1447,21 @@ class MainActivity : Activity() {
 
     // Il link video (playlist VixCloud con token) esiste solo dentro la pagina del player: la si carica in un
     // WebView invisibile e si legge window.masterPlaylist, senza far partire il video
-    private fun resolveVixCloud(embed: String, userAgent: String, referer: String = pageUrl, onResult: (String?) -> Unit) {
+    // onResult riceve il link, o null e changed = true se ha già avvisato che il player è cambiato (#174, con feature:
+    // la funzione che non va più)
+    private fun resolveVixCloud(embed: String, userAgent: String, referer: String = pageUrl, feature: String? = null, onResult: (String?, Boolean) -> Unit) {
         val hidden = WebView(this)
         hidden.settings.javaScriptEnabled = true
         hidden.settings.userAgentString = userAgent
         // AnimeSaturn: il player dentro l'iframe chiede il video da solo, anche senza un tocco
         hidden.settings.mediaPlaybackRequiresUserGesture = false
         var done = false
-        val finish = { stream: String? ->
+        var loaded: String? = null
+        val finish = { stream: String?, changed: Boolean ->
             if (!done) {
                 done = true
                 web.post { hidden.destroy() }
-                onResult(stream)
+                onResult(stream, changed)
             }
         }
         hidden.webViewClient = object : WebViewClient() {
@@ -1460,14 +1469,54 @@ class MainActivity : Activity() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = !request.isRedirect
 
             override fun onPageFinished(view: WebView, url: String) {
+                loaded = url
                 view.evaluateJavascript(MASTER_PLAYLIST_JS) { result ->
                     // Un redirect può arrivare qui prima della pagina vera: si aspetta quella o il timeout
-                    (JSONTokener(result).nextValue() as? String)?.let(finish)
+                    (JSONTokener(result).nextValue() as? String)?.let { finish(it, false) }
                 }
             }
         }
         hidden.loadUrl(embed, mapOf("Referer" to referer))
-        web.postDelayed({ finish(null) }, 15000)
+        web.postDelayed({
+            // La pagina del player si è caricata ma window.masterPlaylist non c'è: si guarda se il player è cambiato
+            val page = loaded
+            if (done || feature == null || page == null) finish(null, false)
+            else checkSiteChange(hidden, page, feature, "master") { changed -> finish(null, changed) }
+        }, 15000)
+    }
+
+    private fun autoQueueFeature() = tr("l'accodamento automatico degli episodi", "automatic queueing of episodes")
+
+    private fun resumeFeature() = tr("Riprendi su Kodi (e ⏭ a coda finita)", "Resume on Kodi (and ⏭ at the end of the queue)")
+
+    private fun watchingFeature() = tr("Continua a guardare (serie e numero dell'episodio)", "Continue watching (series and episode number)")
+
+    // #174: avvisi "il sito è cambiato" già mostrati, per sito e funzione: uno solo finché l'app è aperta
+    private val siteChangeShown = mutableSetOf<String>()
+
+    // Uno script nella pagina non ha trovato quello che cercava (error, vedi siteErrorLabel). Si guarda cosa c'è nella
+    // pagina (view, null se non è più quella) e, se non è una pagina di controllo (Cloudflare) o un errore di rete,
+    // si avvisa chiaramente che il sito è cambiato e si scrive nel diario degli errori cosa la pagina conteneva.
+    // done(true) se è un sito cambiato: chi chiama allora non mostra il suo errore generico
+    private fun checkSiteChange(view: WebView?, page: String, feature: String, error: String, done: (Boolean) -> Unit = {}) {
+        fun decide(probe: PageProbe?) {
+            if (!isSiteChange(error, probe)) return done(false)
+            val site = domainOf(Uri.parse(page).host).ifBlank { page }
+            if (siteChangeShown.add("$site|$feature") && !isFinishing) {
+                ErrorLog.record(siteChangedTitle(site), siteChangedDetail(feature, page, error, probe))
+                AlertDialog.Builder(this)
+                    .setTitle(siteChangedTitle(site))
+                    .setMessage(siteChangedMessage(feature))
+                    .setPositiveButton(tr("Segnala", "Report")) { _, _ -> showProblemReport() }
+                    .setNegativeButton("OK", null)
+                    .show()
+            }
+            done(true)
+        }
+        if (view == null) return decide(null)
+        view.evaluateJavascript(PAGE_PROBE_JS) { result ->
+            decide(parseProbe(runCatching { JSONTokener(result).nextValue() as? String }.getOrNull()))
+        }
     }
 
     // Accende la TV e apre Kodi via ADB in rete (#31): la Fire TV si sveglia, con HDMI-CEC accende la TV e la
@@ -4265,6 +4314,8 @@ class MainActivity : Activity() {
         if (series != null && page == web.url) {
             web.evaluateJavascript(EPISODE_INFO_JS) { result ->
                 val info = runCatching { JSONObject(JSONTokener(result).nextValue() as String) }.getOrNull()
+                // #174: senza player, numero o embed_url il sito è cambiato: lo si dice e il diario dice cosa c'era
+                episodeInfoProblem(info)?.let { problem -> if (web.url == page) checkSiteChange(web, page!!, if (problem == "embed") resumeFeature() else watchingFeature(), problem) }
                 if (info == null || info.has("error")) {
                     if (!hasCover) coverFromMal(episode.key, tr("Copertina: pagina non letta (${info?.optString("error") ?: result.take(40)})", "Cover: page not read (${info?.optString("error") ?: result.take(40)})"))
                     return@evaluateJavascript
@@ -4848,12 +4899,22 @@ class MainActivity : Activity() {
         // AnimeSaturn: il player dentro l'iframe chiede il video da solo, anche senza un tocco
         hidden.settings.mediaPlaybackRequiresUserGesture = false
         var done = false
+        // L'ultimo errore degli script nella pagina caricata (lastPage): allo scadere del tempo dice se il sito è cambiato (#174)
+        var lastError: String? = null
+        var lastPage = url
         fun giveUp() {
             if (done) return
             done = true
-            web.post { hidden.destroy() }
-            toast(tr("Non riesco a mandarlo da qui: avvia il player e premi Manda a Kodi", "Can't send it from here: start the player and tap Send to Kodi"))
-            open(url)
+            val error = lastError
+            val finish = { changed: Boolean ->
+                web.post { hidden.destroy() }
+                if (!changed) {
+                    toast(tr("Non riesco a mandarlo da qui: avvia il player e premi Manda a Kodi", "Can't send it from here: start the player and tap Send to Kodi"))
+                    ErrorLog.record(tr("Riprendi su Kodi non riuscito", "Resume on Kodi failed"), siteChangedDetail(resumeFeature(), lastPage, error ?: "timeout", null))
+                }
+                open(url)
+            }
+            if (error == null) finish(false) else checkSiteChange(hidden, lastPage, resumeFeature(), error, finish)
         }
         // AnimeSaturn: dalla pagina dell'episodio il link del video con SATURN_STREAM_JS, che legge la pagina del player.
         // Se la può leggere solo aprendola, la si apre in questo WebView (al massimo due volte: anche il player di
@@ -4872,7 +4933,14 @@ class MainActivity : Activity() {
             if (!Uri.parse(loaded).path.orEmpty().startsWith("/watch")) episodePage = loaded
             view.evaluateJavascript(SATURN_STREAM_JS) { result ->
                 if (done) return@evaluateJavascript
-                val info = runCatching { JSONObject(JSONTokener(result).nextValue() as String) }.getOrNull() ?: return@evaluateJavascript
+                val info = runCatching { JSONObject(JSONTokener(result).nextValue() as String) }.getOrNull()
+                lastPage = loaded
+                lastError = when {
+                    info == null -> "script"
+                    info.optBoolean("frame") -> "frame"
+                    else -> info.optString("error").ifBlank { null }
+                }
+                if (info == null) return@evaluateJavascript
                 if (info.optBoolean("missing")) {
                     done = true
                     web.post { hidden.destroy() }
@@ -4910,6 +4978,8 @@ class MainActivity : Activity() {
                 if (isAnimeSaturn(Uri.parse(loaded).host)) return saturn(view, loaded)
                 view.evaluateJavascript(EPISODE_INFO_JS) { result ->
                     val info = runCatching { JSONObject(JSONTokener(result).nextValue() as String) }.getOrNull()
+                    lastPage = loaded
+                    lastError = episodeInfoProblem(info)?.takeIf { it != "episode" }
                     // Senza player (la pagina di controllo di Cloudflare) si aspetta la pagina vera o il tempo massimo
                     val embed = info?.optString("embed")?.takeIf { it.startsWith("http") } ?: return@evaluateJavascript
                     if (done) return@evaluateJavascript
@@ -4917,9 +4987,9 @@ class MainActivity : Activity() {
                     web.post { hidden.destroy() }
                     rememberSite(Uri.parse(loaded).host)
                     findMal(show.key, info)
-                    resolveVixCloud(embed, userAgent, referer = loaded) { stream ->
+                    resolveVixCloud(embed, userAgent, referer = loaded, feature = resumeFeature()) { stream, changed ->
                         if (stream == null) {
-                            toast(tr("Non trovo il video dell'episodio: avvia il player e premi Manda a Kodi", "Can't find the episode's video: start the player and tap Send to Kodi"))
+                            if (!changed) toast(tr("Non trovo il video dell'episodio: avvia il player e premi Manda a Kodi", "Can't find the episode's video: start the player and tap Send to Kodi"))
                             open(loaded)
                         } else {
                             sendToKodi(Video(stream, embed, name, true), queued = false, page = loaded, name = name)

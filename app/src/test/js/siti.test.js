@@ -32,6 +32,7 @@ const NEXT_EPISODES_JS = script('sites/AnimeUnity.kt', 'NEXT_EPISODES_JS')
 const SATURN_STREAM_JS = script('sites/AnimeSaturn.kt', 'SATURN_STREAM_JS')
 const MASTER_PLAYLIST_JS = script('sites/VixCloud.kt', 'MASTER_PLAYLIST_JS')
 const PAGE_IMAGE_JS = script('Watching.kt', 'PAGE_IMAGE_JS')
+const PAGE_PROBE_JS = script('SiteCheck.kt', 'PAGE_PROBE_JS')
 
 // --- Il sito finto ---
 
@@ -98,6 +99,9 @@ const pages = {
   '/og': () => '<!doctype html><html><head><meta property="og:image" content="https://img.example/og.jpg"></head><body></body></html>',
   '/twitter': () => '<!doctype html><html><head><meta name="twitter:image" content="https://img.example/tw.jpg"></head><body></body></html>',
   '/senza-immagine': () => '<!doctype html><html><head></head><body></body></html>',
+
+  // Pagina di controllo di Cloudflare: non ha il player, ma il sito non è cambiato
+  '/controllo': () => '<!doctype html><html><head><title>Just a moment...</title></head><body><div id="challenge-form"></div></body></html>',
 }
 
 let server
@@ -266,4 +270,37 @@ test('immagine di anteprima della pagina: og:image, twitter:image o niente', asy
   assert.equal(await run('/og', PAGE_IMAGE_JS), 'https://img.example/og.jpg')
   assert.equal(await run('/twitter', PAGE_IMAGE_JS), 'https://img.example/tw.jpg')
   assert.equal(await run('/senza-immagine', PAGE_IMAGE_JS), '')
+})
+
+// --- Sito cambiato (#174): PAGE_PROBE_JS dice cosa c'è nella pagina, per il diario degli errori ---
+
+test('pagina che conosciamo: player, attributi, campi di anime ed episodi', async () => {
+  const probe = await json('/anime/1234-fire-force/102', PAGE_PROBE_JS)
+  assert.equal(probe.path, '/anime/1234-fire-force/102')
+  assert.equal(probe.challenge, false)
+  assert.equal(probe.counts['video-player'], 1)
+  assert.deepEqual(probe.attributes, ['anime', 'episodes', 'embed_url'])
+  assert.deepEqual(probe.anime, Object.keys(ANIME))
+  assert.equal(probe.episodes, 4)
+  assert.equal(probe.master, 'undefined')
+})
+
+test('pagina cambiata: niente player, riquadri con dominio e percorso ma senza token', async () => {
+  const probe = await json('/serie-ita-ep-1/', PAGE_PROBE_JS)
+  assert.equal(probe.counts['video-player'], 0)
+  assert.equal(probe.counts.iframe, 1)
+  assert.deepEqual(probe.attributes, [])
+  assert.equal(probe.episodes, -1)
+  assert.deepEqual(probe.frames, [`${new URL(base).host}/wp-content/themes/tema/player/`])
+  assert.ok(!JSON.stringify(probe).includes('url=abc'))
+})
+
+test('player VixCloud: c’è window.masterPlaylist', async () => {
+  assert.equal((await json('/embed/1', PAGE_PROBE_JS)).master, 'object')
+  assert.equal((await json('/embed/vuoto', PAGE_PROBE_JS)).master, 'undefined')
+})
+
+test('pagina di controllo di Cloudflare: riconosciuta, non è un sito cambiato', async () => {
+  assert.equal((await json('/controllo', PAGE_PROBE_JS)).challenge, true)
+  assert.equal((await json('/og', PAGE_PROBE_JS)).challenge, false)
 })
