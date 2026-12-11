@@ -41,7 +41,7 @@ A personal Android app (Android 13 or later) for watching videos from streaming 
 - 🔋 The video does not go through the phone: full quality, and the phone can be locked. Only at the start does the phone hand Kodi the playlist and the key, which the Fire TV alone downloads too slowly.
 - 🚫 Popups, `window.open` and jumps to other domains are blocked: they are almost all of the ads on those sites. The 🛡 shield in the top bar counts what was blocked and, when tapped, opens the one you needed.
 - 📋 Episode queue in Kodi's playlist, and on some anime sites, if you want, the next episodes are queued automatically.
-- ⏯️ **Keep watching**: the app remembers which episode of each series you reached and at what minute, even when the site changes domain.
+- ⏯️ **Keep watching**: the app remembers which episode of each series you reached and at what minute, even when the site changes domain. On the anime sites it knows, a notification tells you when the next episode is out.
 - 🎮 Kodi remote inside the app: the Kodi bar at the bottom is always there and opens it full screen, with the queue next to it.
 
 <p align="center"><img src="docs/img/en/manda-a-kodi.gif" width="640" alt="Animation: Google search, opening the episode, starting the player, Send to Kodi and the video on the TV"></p>
@@ -128,9 +128,11 @@ Extra features that only apply to some sites or players. The rest of the app wor
 - If you turn it on, after sending the app queues the following episodes by itself (up to 3, set in **⋮ → Settings** or per series in its panel; 0 = off, which is the default). Only on the episode pages of the anime site the app knows.
 - It reads the episode list from the page and the link of each one from the VixCloud player: if the site changes its structure the app warns you and you're left with the manual **+** (queue).
 - In **Keep watching** the series is recognised from the address (`/anime/1234-jojo`, the same on every domain) and **Resume on Kodi** sends the episode without opening the page, from the minute you stopped at.
+- **New episode**: once a day, on Wi-Fi, the app reads the episode list from the series page and, when the next one is out, sends a notification with **Send to Kodi** and **Open** (**⋮ → Settings → Notify me of new episodes**, or per series in its panel).
 
 ### ⏭️ Anime sites with `/<series>-ep-<number>/` pages
 
+- **New episode**: once a day, on Wi-Fi, the app checks whether the `-ep-<number+1>` page exists and, when it shows up, sends the notification with **Send to Kodi** and **Open**.
 - In **Keep watching** the series and the episode number are recognised from the address (`/<series>-ep-<number>/`, or `/ep/<series>-ep-<number>` with the player on a separate `/watch?file=…` page, which the app ties to the episode page you came from).
 - ⏭ when the queue is over, **Resume on Kodi** and the widget send the episode without opening the page: the app opens the next episode (`-ep-<number+1>`) in a hidden WebView and takes the video link from the player, even when the player sits in a frame from another site. If the next episode isn't out yet it says so.
 

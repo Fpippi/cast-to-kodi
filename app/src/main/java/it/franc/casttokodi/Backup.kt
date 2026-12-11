@@ -47,6 +47,7 @@ val BACKED_UP: Map<String, BackupPart> = mapOf(
     "timerAction" to BackupPart.SETTINGS,
     "language" to BackupPart.SETTINGS,
     "aniskip" to BackupPart.SETTINGS,
+    "newEpisodes" to BackupPart.SETTINGS,
 )
 
 // Fuori dal backup, apposta: le chiavi del Keystore non escono dal telefono, quindi quello che cifrano non si
@@ -63,6 +64,8 @@ val NOT_BACKED_UP: Map<String, String> = mapOf(
     "timerAt" to "il timer di spegnimento in corso vale per questa sera, non per un altro telefono",
     "timerToken" to "va con timerAt",
     "timerOnPhone" to "va con timerAt",
+    "episodeWaits" to "episodi nuovi attesi dal controllo giornaliero: si ricostruisce al primo giro",
+    "notifyAsked" to "il permesso delle notifiche si chiede su ogni telefono",
 )
 // non tradurre: fine
 
