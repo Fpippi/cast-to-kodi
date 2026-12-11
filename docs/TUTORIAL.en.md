@@ -355,6 +355,12 @@ a row that scrolls sideways, with a card for each series, the most recent on the
   - **Resume**: from the exact point or a few seconds earlier (5, 10, 15, 30), to pick up the thread.
   - **Next episodes** (only on the anime site with the VixCloud player): how many to queue by
     themselves for this series, or the same as in Settings.
+  - **New episodes** (on the anime sites the app knows): *Notify me*, *Don't notify me* or *As in Settings*.
+- **New episode**: on the anime sites the app knows, once a day (on Wi-Fi only) the app checks whether the episode
+  after the one you reached is out. If it wasn't there yesterday and it is today, you get a notification *Episode 13
+  is out* with **Send to Kodi** (it starts on Kodi like *Resume on Kodi*) and **Open** (opens the episode page).
+  Episodes that came out while you were behind don't notify, and finished series are not checked. The first time
+  Android asks for the notification permission; turn it on or off in **⋮ → Settings → Notify me of new episodes**.
 - A series that reached its last episode stays faded, marked **Finished**, until you remove it.
 - **Remove a series**: the **✕** at the top right of the card. The card turns red and asks *Remove …?*: tap
   **Remove** (if you tap nothing, it goes back to normal after 4 seconds). Right after, you can still press

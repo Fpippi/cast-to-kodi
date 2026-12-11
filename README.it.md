@@ -41,7 +41,7 @@ App Android personale (Android 13 o più recente) per guardare i video dei siti 
 - 🔋 Il video non passa dal telefono: qualità piena e telefono che si può bloccare. Solo all'avvio il telefono passa a Kodi la playlist e la chiave, che la Fire TV da sola scarica troppo lentamente.
 - 🚫 Popup, `window.open` e salti verso altri domini vengono bloccati: sono quasi tutta la pubblicità di quei siti. Lo scudo 🛡 nella barra in alto conta i blocchi e, toccandolo, apre quello che serviva.
 - 📋 Coda degli episodi nella playlist di Kodi, e su alcuni siti di anime, se vuoi, gli episodi successivi si accodano da soli.
-- ⏯️ **Continua a guardare**: l'app ricorda a che episodio di ogni serie sei arrivato e a che minuto, anche quando il sito cambia dominio.
+- ⏯️ **Continua a guardare**: l'app ricorda a che episodio di ogni serie sei arrivato e a che minuto, anche quando il sito cambia dominio. Sui siti di anime che conosce ti avvisa con una notifica quando esce l'episodio dopo.
 - 🎮 Telecomando di Kodi nell'app: la barra di Kodi in fondo c'è sempre e lo apre a schermo intero, con la coda accanto.
 
 <p align="center"><img src="docs/img/manda-a-kodi.gif" width="640" alt="Animazione: ricerca su Google, apertura dell'episodio, avvio del player, Manda a Kodi e video sulla TV"></p>
@@ -128,9 +128,11 @@ Funzioni in più che valgono solo per alcuni siti o player. Il resto dell'app fu
 - Se lo accendi, dopo l'invio l'app accoda da sola gli episodi successivi (fino a 3, si sceglie in **⋮ → Impostazioni** o per ogni serie nel suo pannello; 0 = spento, ed è così di default). Solo sulle pagine degli episodi del sito di anime che l'app conosce.
 - Legge l'elenco degli episodi dalla pagina e il link di ognuno dal player VixCloud: se il sito cambia struttura l'app avvisa e resta **+ Coda** a mano.
 - In **Continua a guardare** la serie si riconosce dall'indirizzo (`/anime/1234-jojo`, uguale su ogni dominio) e **Riprendi su Kodi** manda l'episodio senza aprire la pagina, dal minuto in cui eri.
+- **Episodio nuovo**: una volta al giorno, col Wi-Fi, l'app legge l'elenco degli episodi dalla pagina della serie e, quando esce quello dopo, manda una notifica con **Manda a Kodi** e **Apri** (**⋮ → Impostazioni → Avvisami degli episodi nuovi**, o per ogni serie nel suo pannello).
 
 ### ⏭️ Siti di anime con pagine `/<serie>-ep-<numero>/`
 
+- **Episodio nuovo**: una volta al giorno, col Wi-Fi, l'app guarda se la pagina `-ep-<numero+1>` c'è e, quando compare, manda la notifica con **Manda a Kodi** e **Apri**.
 - In **Continua a guardare** la serie e il numero dell'episodio si riconoscono dall'indirizzo (`/<serie>-ep-<numero>/`, oppure `/ep/<serie>-ep-<numero>` con il player in una pagina a parte `/watch?file=…`, che l'app lega alla pagina dell'episodio da cui ci sei arrivato).
 - ⏭ a coda finita, **Riprendi su Kodi** e il widget mandano l'episodio senza aprire la pagina: l'app apre l'episodio dopo (`-ep-<numero+1>`) in un WebView invisibile e prende il link del video dal player, anche quando il player sta in un riquadro di un altro sito. Se l'episodio dopo non è ancora uscito lo dice.
 

@@ -395,6 +395,7 @@ class MainActivity : Activity() {
         migrateAutoNext()
         cleanFrames()
         publishShortcuts()
+        NewEpisodeJob.schedule(this)
         autoBackup()
         showHome()
         if (prefs.getString("host", "").isNullOrBlank()) askKodiAddress()
@@ -423,7 +424,7 @@ class MainActivity : Activity() {
     // Tocchi sul widget della Home (KodiWidget): riprendere una serie, accendere la TV, la pagina iniziale
     private fun openFromWidget(intent: Intent?) {
         val action = intent?.action ?: return
-        if (action !in listOf(ACTION_WIDGET_RESUME, ACTION_WIDGET_WAKE, ACTION_WIDGET_HOME, ACTION_OPEN_QUEUE, ACTION_WIDGET_NEXT)) return
+        if (action !in listOf(ACTION_WIDGET_RESUME, ACTION_WIDGET_WAKE, ACTION_WIDGET_HOME, ACTION_OPEN_QUEUE, ACTION_WIDGET_NEXT, ACTION_NEW_EPISODE)) return
         intent.action = null
         when (action) {
             ACTION_WIDGET_HOME -> showHome()
@@ -435,6 +436,70 @@ class MainActivity : Activity() {
                 runOnUiThread { nextEpisode(file) }
             }
             ACTION_WIDGET_RESUME -> resumeFromWidget(intent.getStringExtra(EXTRA_SHOW), intent.getBooleanExtra(EXTRA_AFTER, false))
+            ACTION_NEW_EPISODE -> openNewEpisode(intent.getStringExtra(EXTRA_SHOW), intent.getIntExtra(EXTRA_NUMBER, 0),
+                intent.getStringExtra(EXTRA_PATH), intent.getBooleanExtra(EXTRA_SEND, false))
+        }
+    }
+
+    // Notifica "È uscito l'episodio N" (NewEpisodeJob): Manda a Kodi come "Riprendi su Kodi", Apri sul sito qui.
+    // L'episodio diventa quello dopo della serie, così la scheda e il widget lo conoscono
+    private fun openNewEpisode(key: String?, number: Int, path: String?, send: Boolean) {
+        key?.let { NewEpisodeJob.cancelNotification(this, it) }
+        val show = loadShows().firstOrNull { it.key == key } ?: return showHome()
+        if (path.isNullOrBlank() || number <= 0) return showPanel(show.key)
+        val target = show.episodes.firstOrNull { it.season == null && it.number == number } ?: Episode(null, number, path)
+        if (show.next?.number?.let { it < number } != false) updateShows { withDetails(it, show.key, next = target) }
+        val hosts = siteHosts()
+        if (send && sendsWithoutPage(hosts[show.site] ?: show.host, target.path) && !prefs.getString("host", "").isNullOrBlank()) resumeOnKodi(show, target)
+        else open(episodeUrl(show, target, hosts))
+    }
+
+    // Permesso delle notifiche per gli episodi nuovi. Da solo una volta (asked = false): quando c'è la prima serie che
+    // l'app sa controllare. Dalle Impostazioni (asked = true) anche dopo un no, aprendo le impostazioni di Android
+    private fun askNotifications(asked: Boolean) {
+        if (NewEpisodeJob.allowed(this)) return
+        val before = prefs.getBoolean("notifyAsked", false)
+        if (!asked && (before || !NewEpisodeJob.generalOn(this))) return
+        if (!asked) {
+            val hosts = siteHosts()
+            if (loadShows().none { episodeSource(hosts[it.site] ?: it.host, it.current.path) != null && newEpisodesOn(it, true) }) return
+        }
+        prefs.edit().putBoolean("notifyAsked", true).apply()
+        val granted = checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!granted && (!before || shouldShowRequestPermissionRationale(android.Manifest.permission.POST_NOTIFICATIONS))) {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 175)
+        } else {
+            startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+        }
+    }
+
+    private fun toggleNewEpisodes() {
+        val on = NewEpisodeJob.generalOn(this)
+        if (on && !NewEpisodeJob.allowed(this)) return askNotifications(asked = true)
+        prefs.edit().putBoolean("newEpisodes", !on).apply()
+        NewEpisodeJob.schedule(this)
+        if (!on) {
+            toast(tr("Episodi nuovi accesi: controllo una volta al giorno col Wi-Fi", "New episodes on: checked once a day on Wi-Fi"))
+            askNotifications(asked = true)
+        } else toast(tr("Episodi nuovi spenti", "New episodes off"))
+        showSettings()
+    }
+
+    private fun chooseNewEpisodes(show: Show) {
+        val general = NewEpisodeJob.generalOn(this)
+        val values = listOf<Boolean?>(null, true, false)
+        val choices = values.map { value ->
+            when (value) {
+                null -> Choice(tr("Come nelle Impostazioni", "As in Settings"), if (general) tr("Acceso", "On") else tr("Spento", "Off"))
+                true -> Choice(tr("Avvisami", "Notify me"))
+                false -> Choice(tr("Non avvisarmi", "Don't notify me"))
+            }
+        }
+        choiceSheet(tr("Episodi nuovi", "New episodes"), choices, values.indexOf(show.newEpisodes)) { i ->
+            updateShows { withNewEpisodes(it, show.key, values[i]) }
+            NewEpisodeJob.schedule(this)
+            if (values[i] ?: general) askNotifications(asked = true)
+            showPanel(show.key)
         }
     }
 
@@ -2582,6 +2647,9 @@ class MainActivity : Activity() {
             settingsRow(it.franc.casttokodi.R.drawable.ic_skip_next, tr("Salta sigla", "Skip intro"),
                 skipModeLabel(KodiAccess.aniSkipOn(prefs), generalIntro()) + tr(" · per le serie senza una scelta loro", " · for series without their own choice"),
                 then { toggleAniSkip() }),
+            settingsRow(it.franc.casttokodi.R.drawable.ic_notifications, tr("Avvisami degli episodi nuovi", "Notify me of new episodes"),
+                newEpisodesLabel(NewEpisodeJob.generalOn(this), NewEpisodeJob.allowed(this)),
+                then { toggleNewEpisodes() }),
             settingsHeading(tr("Cronologia", "History")),
             settingsRow(it.franc.casttokodi.R.drawable.ic_history, tr("Ricorda dove sono arrivato", "Remember where I got to"), historyLabel(),
                 then { toggleHistory() }),
@@ -4265,6 +4333,9 @@ class MainActivity : Activity() {
         prefs.edit().putString("shows", showsToJson(list)).apply()
         KodiWidget.showsChanged(this)
         publishShortcuts()
+        // Episodi nuovi: il controllo giornaliero parte con la prima serie, e la prima volta si chiede il permesso
+        NewEpisodeJob.schedule(this)
+        askNotifications(asked = false)
     }
 
     private fun updateShows(change: (List<Show>) -> List<Show>?) {
@@ -4791,6 +4862,14 @@ class MainActivity : Activity() {
             setting(it.franc.casttokodi.R.drawable.ic_skip_intro, tr("Episodi su MyAnimeList", "Episodes on MyAnimeList"), shiftLabel(shiftNumber, show.episodeShift)) { askShift(show) }
         }
         setting(it.franc.casttokodi.R.drawable.ic_history, tr("Riprendi", "Resume"), rewindLabel(show.rewind)) { chooseRewind(show) }
+        if (episodeSource(host, show.current.path) != null && !show.finished) {
+            val general = NewEpisodeJob.generalOn(this)
+            setting(it.franc.casttokodi.R.drawable.ic_notifications, tr("Episodi nuovi", "New episodes"), when (show.newEpisodes) {
+                null -> tr("Come nelle Impostazioni: ", "As in Settings: ") + if (general) tr("avvisa", "notifies") else tr("spento", "off")
+                true -> tr("Avvisa quando esce l'episodio dopo", "Notifies when the next episode is out")
+                false -> tr("Spento", "Off")
+            }) { chooseNewEpisodes(show) }
+        }
         if (isAnimeUnityEpisode(host, show.current.path)) {
             val general = prefs.getInt("autoNext", DEFAULT_AUTO_NEXT)
             setting(it.franc.casttokodi.R.drawable.ic_queue, tr("Episodi successivi", "Next episodes"),

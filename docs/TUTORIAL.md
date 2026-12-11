@@ -343,6 +343,13 @@ una fila che scorre di lato, con una scheda per ogni serie, la più recente a si
   - **Riprendi**: dal punto esatto o qualche secondo prima (5, 10, 15, 30), per ritrovare il filo.
   - **Episodi successivi** (solo sul sito di anime con player VixCloud): quanti accodarne da soli per questa serie, o
     come nelle Impostazioni.
+  - **Episodi nuovi** (sui siti di anime che l'app conosce): *Avvisami*, *Non avvisarmi* o *Come nelle Impostazioni*.
+- **Episodio nuovo**: sui siti di anime che l'app conosce, una volta al giorno (solo col Wi-Fi) l'app guarda se è
+  uscito l'episodio dopo quello a cui sei arrivato. Se ieri non c'era e oggi sì arriva una notifica *È uscito
+  l'episodio 13* con **Manda a Kodi** (parte su Kodi come *Riprendi su Kodi*) e **Apri** (apre la pagina
+  dell'episodio). Gli episodi già usciti mentre eri indietro non fanno notifiche, e le serie finite non si
+  controllano. La prima volta Android chiede il permesso delle notifiche; si accende e si spegne in **⋮ →
+  Impostazioni → Avvisami degli episodi nuovi**.
 - Una serie arrivata all'ultimo episodio resta sbiadita, con scritto **Finita**, finché non la togli.
 - **Togliere una serie**: la **✕** in alto a destra sulla scheda. La scheda diventa rossa e chiede *Togli …?*: tocca
   **Togli** (se non tocchi niente, dopo 4 secondi torna com'era). Subito dopo puoi ancora premere **Annulla**

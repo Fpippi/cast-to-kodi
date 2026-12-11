@@ -105,6 +105,8 @@ data class Show(
     // fisso di intro), null = come in Impostazioni. siteFirst: il numero del primo episodio elencato dalla pagina
     val skipAuto: Boolean? = null,
     val siteFirst: Int? = null,
+    // Notifica quando esce l'episodio dopo (#175): true/false scelto nel pannello, null = come in Impostazioni
+    val newEpisodes: Boolean? = null,
 ) {
     // L'ultimo mandato o visto su Kodi
     val current: Episode get() = episodes.filter { it.seen > 0 }.maxByOrNull { it.seen } ?: episodes.last()
@@ -245,6 +247,7 @@ fun withSent(
         episodeShift = old?.episodeShift ?: 0,
         skipAuto = old?.skipAuto,
         siteFirst = old?.siteFirst,
+        newEpisodes = old?.newEpisodes,
     )
     return (listOf(show) + shows.filter { it.key != page.key }).take(MAX_SHOWS)
 }
@@ -485,6 +488,7 @@ fun showsToJson(shows: List<Show>): String = JSONArray(shows.map { s ->
         .put("renamed", s.renamed).put("rewind", s.rewind).putOpt("autoNext", s.autoNext)
         .putOpt("subtitles", s.subtitles).putOpt("malId", s.malId).putOpt("malTitle", s.malTitle)
         .put("episodeShift", s.episodeShift).putOpt("skipAuto", s.skipAuto).putOpt("siteFirst", s.siteFirst)
+        .putOpt("newEpisodes", s.newEpisodes)
 }).toString()
 
 private fun episodeJson(e: Episode) = JSONObject().putOpt("season", e.season).putOpt("number", e.number).put("path", e.path)
@@ -516,6 +520,7 @@ fun showsFromJson(text: String?): List<Show> = try {
             episodeShift = o.optInt("episodeShift"),
             skipAuto = if (o.has("skipAuto")) o.getBoolean("skipAuto") else null,
             siteFirst = if (o.has("siteFirst")) o.getInt("siteFirst") else null,
+            newEpisodes = if (o.has("newEpisodes")) o.getBoolean("newEpisodes") else null,
         )
     }
 } catch (e: Exception) {

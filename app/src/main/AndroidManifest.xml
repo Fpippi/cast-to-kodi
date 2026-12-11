@@ -11,6 +11,10 @@
     <!-- Aggiornamento con un tocco: l'app passa l'APK nuovo all'installatore (Android chiede il consenso la prima volta) -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- Episodi nuovi (#175): la notifica "È uscito l'episodio N" e il controllo giornaliero che resta dopo un riavvio -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
     <!-- usesCleartextTraffic: Kodi espone l'API JSON-RPC solo in HTTP sulla rete locale -->
     <!-- CouchCastApp: tiene il diario degli errori, anche delle chiusure improvvise (ErrorLog.kt) -->
     <application
@@ -50,6 +54,11 @@
         <receiver
             android:name=".TimerReceiver"
             android:exported="false" />
+        <!-- Controllo giornaliero degli episodi nuovi (NewEpisodeJob), lo programma l'Activity -->
+        <service
+            android:name=".NewEpisodeJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <!-- Widget Couch Cast sulla Home: la serie da riprendere o, con un video in corso, un piccolo telecomando -->
         <receiver
             android:name=".KodiWidget"
