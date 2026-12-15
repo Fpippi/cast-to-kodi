@@ -14,6 +14,7 @@ import android.content.pm.ShortcutManager
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -103,6 +104,8 @@ import java.security.spec.X509EncodedKeySpec
 import java.time.LocalDate
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -2671,6 +2674,8 @@ class MainActivity : Activity() {
                 languageChoiceLabel(prefs.getString("language", Lang.AUTO)),
                 then { chooseLanguage() }),
             settingsHeading(tr("Aiuto", "Help")),
+            settingsRow(it.franc.casttokodi.R.drawable.ic_checklist, tr("Controllo dell'impianto", "Setup check"), tr("Verifica con un tocco telefono, rete e Kodi", "Checks phone, network and Kodi with one tap"),
+                then { showSetupCheck() }),
             settingsRow(it.franc.casttokodi.R.drawable.ic_article, tr("Log di Kodi", "Kodi log"), tr("Le ultime righe, da condividere se un video non parte", "The last lines, to share if a video won't start"),
                 then { showKodiLog() }),
             settingsRow(it.franc.casttokodi.R.drawable.ic_bug_report, tr("Segnala un problema", "Report a problem"), problemLabel(),
@@ -3708,6 +3713,145 @@ class MainActivity : Activity() {
                     .setNegativeButton(tr("Chiudi", "Close"), null)
                     .show()
             }
+        }
+    }
+
+    // Controllo dell'impianto (#179): i passi di SetupCheck.kt uno dopo l'altro, ognuno con ✓/!/✗ e il consiglio,
+    // mentre arrivano. Kodi riceve una notifica di prova con un'immagine dal telefono (relayStep), la ricerca in rete
+    // dura 3 secondi e il debug ADB si guarda solo dalla porta, senza collegarsi: la TV non chiede niente.
+    private fun showSetupCheck() {
+        val list = section().apply { setPadding(dp(16), 0, dp(16), dp(8)) }
+        val status = TextView(this).apply {
+            textSize = 15f
+            setTextColor(sys(R.color.system_neutral1_900, R.color.system_neutral1_50))
+            text = tr("Controllo…", "Checking…")
+        }
+        val spinner = ProgressBar(this).apply { isIndeterminate = true }
+        list.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(4), dp(8), dp(8))
+            addView(spinner, LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginEnd = dp(12) })
+            addView(status, LinearLayout.LayoutParams(0, -2, 1f))
+        })
+        lateinit var dialog: Dialog
+        dialog = sheet(tr("Controllo dell'impianto", "Setup check"), list,
+            tr("Ricontrolla", "Check again") to { showSetupCheck() },
+            tr("Chiudi", "Close") to {})
+
+        val host = prefs.getString("host", "").orEmpty()
+        val network = currentNetwork()
+        val login = if (host.isBlank()) null else savedLogin(host, network)
+        val cm = getSystemService(ConnectivityManager::class.java)
+        val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+        val wifi = caps != null && (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
+        val vpn = caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+        val local = localAddress()
+        val phoneIp = local?.first?.takeIf { wifi }
+        val steps = mutableListOf<CheckStep>()
+
+        fun show(step: CheckStep) {
+            steps += step
+            runOnUiThread { if (dialog.isShowing) list.addView(setupStepRow(step, dialog)) }
+        }
+
+        fun progress(text: String) = runOnUiThread { status.text = text }
+
+        thread {
+            show(wifiStep(wifi, vpn, local?.first))
+            show(kodiChosenStep(host, phoneIp, local?.second ?: 24))
+            var kodiReady = false
+            if (host.isNotBlank()) {
+                progress(tr("Parlo con Kodi…", "Talking to Kodi…"))
+                val kodi = Kodi(host, login?.let { (user, password) -> "$user:$password" }.orEmpty())
+                val kodiResult = kodiSteps(kodi, login != null)
+                kodiResult.forEach(::show)
+                kodiReady = kodiResult.size > 1 && kodiResult.take(2).all { it.verdict == Verdict.OK }
+                if (kodiReady) {
+                    progress(tr("Kodi prova a leggere un file dal telefono…", "Kodi is trying to read a file from the phone…"))
+                    val relay = Relay()
+                    try {
+                        show(relayStep(kodi, relay, phoneIp))
+                    } finally {
+                        relay.close()
+                    }
+                } else {
+                    show(CheckStep(tr("Kodi legge i file del telefono", "Kodi reads files from the phone"), Verdict.SKIP,
+                        tr("Si prova quando Kodi risponde.", "Tried once Kodi answers.")))
+                }
+            }
+            progress(tr("Cerco Kodi in rete…", "Looking for Kodi on the network…"))
+            val searched = CountDownLatch(1)
+            var found = emptyList<String>()
+            runOnUiThread { discoverKodi { found = it; searched.countDown() } }
+            searched.await(10, TimeUnit.SECONDS)
+            show(announceStep(host, found))
+            val adbIp = prefs.getString("adbHost", null) ?: ipv4Of(host)
+            if (adbIp != null) progress(tr("Guardo il debug ADB della Fire TV…", "Checking the Fire TV's ADB debugging…"))
+            show(adbStep(adbIp, adbIp != null && findAdb(listOf(adbIp), timeout = 1500).isNotEmpty()))
+            runOnUiThread {
+                spinner.visibility = View.GONE
+                status.text = checkSummary(steps)
+                status.typeface = Typeface.DEFAULT_BOLD
+            }
+        }
+    }
+
+    // Un passo del controllo: icona dell'esito, nome, cosa si è visto e, se non va, il consiglio con il pulsante che aiuta
+    private fun setupStepRow(step: CheckStep, dialog: Dialog): View {
+        val (iconId, color) = when (step.verdict) {
+            Verdict.OK -> it.franc.casttokodi.R.drawable.ic_check to sys(R.color.system_accent1_600, R.color.system_accent1_200)
+            Verdict.WARN -> it.franc.casttokodi.R.drawable.ic_warning to sys(R.color.system_accent3_600, R.color.system_accent3_200)
+            Verdict.FAIL -> it.franc.casttokodi.R.drawable.ic_close to errorColor()
+            Verdict.SKIP -> it.franc.casttokodi.R.drawable.ic_more to sys(R.color.system_neutral2_500, R.color.system_neutral2_400)
+        }
+        val badge = ImageView(this).apply {
+            setImageDrawable(icon(iconId, color, 22))
+            scaleType = ImageView.ScaleType.CENTER
+        }
+        fun text(value: String, size: Float, strong: Boolean) = homeText(value, size, bold = false).apply {
+            maxLines = Int.MAX_VALUE
+            ellipsize = null
+            if (strong) setTextColor(sys(R.color.system_neutral1_900, R.color.system_neutral1_50))
+        }
+        val texts = section(text(step.title, 16f, strong = true), text(step.detail, 13f, strong = false))
+        if (step.advice.isNotBlank()) texts.addView(text(step.advice, 14f, strong = true).apply { setPadding(0, dp(4), 0, 0) })
+        val fixLabel = when (step.fix) {
+            Fix.WIFI_SETTINGS -> tr("Apri il Wi-Fi", "Open Wi-Fi")
+            Fix.KODI_ADDRESS -> tr("Cambia Kodi", "Change Kodi")
+            Fix.USE_FOUND_KODI -> tr("Usa ${step.found}", "Use ${step.found}")
+            null -> null
+        }
+        if (fixLabel != null) {
+            texts.addView(Button(this).apply {
+                text = fixLabel
+                isAllCaps = false
+                stateListAnimator = null
+                background = rounded(sys(R.color.system_accent2_100, R.color.system_accent2_700), 18)
+                setTextColor(sys(R.color.system_accent2_900, R.color.system_accent2_100))
+                setPadding(dp(16), 0, dp(16), 0)
+                setOnClickListener {
+                    when (step.fix) {
+                        Fix.WIFI_SETTINGS -> startActivity(Intent(Settings.Panel.ACTION_WIFI))
+                        Fix.KODI_ADDRESS -> { dialog.dismiss(); askKodiAddress() }
+                        Fix.USE_FOUND_KODI -> {
+                            val to = step.found ?: return@setOnClickListener
+                            val old = prefs.getString("host", "").orEmpty()
+                            val name = kodiNames[to].orEmpty()
+                            if (old.isNotBlank()) saveLogins(moveLogin(loadLogins(), old, to, name, currentNetwork()))
+                            prefs.edit().putString("host", to).putString("name", name).putBoolean("manual", false).apply()
+                            toast(tr("Kodi a $to", "Kodi at $to"))
+                            dialog.dismiss()
+                            showSetupCheck()
+                        }
+                        null -> {}
+                    }
+                }
+            }, LinearLayout.LayoutParams(-2, dp(36)).apply { topMargin = dp(8) })
+        }
+        return LinearLayout(this).apply {
+            setPadding(dp(8), dp(10), dp(8), dp(10))
+            addView(badge, LinearLayout.LayoutParams(dp(32), dp(32)))
+            addView(texts, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(12) })
         }
     }
 
