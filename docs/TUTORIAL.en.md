@@ -433,6 +433,13 @@ first ⏻.
 
 ## 🩺 Common problems
 
+First of all try **⋮ → Settings → Setup check**: with one tap the app checks, one after the other, whether the phone is
+on Wi-Fi, whether Kodi is on the same network and answers, whether the username and password are right, which Kodi
+version you have, whether Kodi can read the files the phone hands over when a video starts, whether Kodi announces
+itself on the network and whether the Fire TV's *ADB debugging* is on. Next to each ✗ there's what to do, often with a
+button that takes you straight to the right place. A "Setup check" notification briefly appears on the TV: that's the
+proof that Kodi reaches the phone.
+
 | What you see | What to do |
 |---|---|
 | **Send to Kodi** doesn't show up | Press play on the page's video and wait until it really starts. If there's an ad before the video, wait for it to end. |

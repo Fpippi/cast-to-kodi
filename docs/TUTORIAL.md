@@ -422,6 +422,12 @@ primo ⏻.
 
 ## 🩺 Problemi comuni
 
+Prima di tutto prova **⋮ → Impostazioni → Controllo dell'impianto**: con un tocco l'app guarda, uno dopo l'altro, se il
+telefono è sul Wi-Fi, se Kodi è nella stessa rete e risponde, se utente e password vanno bene, che versione di Kodi c'è,
+se Kodi riesce a leggere i file che il telefono gli passa all'avvio del video, se Kodi si annuncia in rete e se il
+*Debug ADB* della Fire TV è acceso. Accanto a ogni ✗ c'è cosa fare, spesso con un pulsante che porta dritto al punto
+giusto. Sulla TV compare per un attimo la notifica "Controllo dell'impianto": è la prova che Kodi raggiunge il telefono.
+
 | Cosa vedi | Cosa fare |
 |---|---|
 | **Manda a Kodi** non compare | Premi play sul video della pagina e aspetta che parta davvero. Se c'è una pubblicità prima del video, aspetta che finisca. |

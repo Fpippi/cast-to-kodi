@@ -14,6 +14,8 @@ class Relay(private val keep: Int = 20) {
     private class Entry(val body: ByteArray, val type: String)
 
     private val files = LinkedHashMap<String, Entry>()
+    // I file che qualcuno ha chiesto (anche con HEAD): il controllo dell'impianto guarda se Kodi ci arriva
+    private val asked = HashSet<String>()
     private var server: ServerSocket? = null
 
     // Porta su cui risponde, il server parte al primo uso e resta finché vive l'app
@@ -40,7 +42,13 @@ class Relay(private val keep: Int = 20) {
     }
 
     @Synchronized
-    private fun get(path: String) = files[path]
+    private fun get(path: String): Entry? {
+        if (path in files) asked.add(path)
+        return files[path]
+    }
+
+    @Synchronized
+    fun wasAsked(path: String) = path in asked
 
     @Synchronized
     fun close() {
