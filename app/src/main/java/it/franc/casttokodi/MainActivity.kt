@@ -104,6 +104,7 @@ import java.security.spec.X509EncodedKeySpec
 import java.time.LocalDate
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
@@ -1594,12 +1595,14 @@ class MainActivity : Activity() {
         val kodiHost = prefs.getString("host", "").orEmpty()
         val known = listOfNotNull(prefs.getString("adbHost", null), adbHost(kodiHost).ifBlank { null }).distinct()
         val local = localAddress()
+        // Con più Kodi salvati (#182) le Fire TV degli altri non si accendono al posto di questa
+        val others = otherKodis().flatMap { listOfNotNull(it.adbHost, adbHost(it.host).ifBlank { null }) }.toSet()
         toast(tr("Accendo la TV…", "Turning on the TV…"))
         thread {
             val reachable = findAdb(known, timeout = 1500)
             val found = reachable.ifEmpty {
                 runOnUiThread { toast(tr("Cerco la Fire TV in rete…", "Looking for the Fire TV on the network…")) }
-                local?.let { (address, prefix) -> findAdb(subnetHosts(address, prefix)) }.orEmpty()
+                local?.let { (address, prefix) -> findAdb(subnetHosts(address, prefix).filter { it !in others }) }.orEmpty()
             }
             runOnUiThread {
                 when {
@@ -1698,9 +1701,12 @@ class MainActivity : Activity() {
     private fun relocateKodi(oldHost: String, retry: () -> Unit) {
         searchingKodi = true
         refreshCastButton()
-        discoverKodi { found ->
+        val others = otherKodis().map { it.host }.toSet()
+        discoverKodi { all ->
             searchingKodi = false
             refreshCastButton()
+            // Gli altri Kodi salvati (#182) rispondono in rete, ma non sono questo che ha cambiato indirizzo
+            val found = all.filter { it !in others }
             val moveTo = { host: String ->
                 val name = kodiNames[host].orEmpty()
                 saveLogins(moveLogin(loadLogins(), oldHost, host, name, currentNetwork()))
@@ -1780,9 +1786,166 @@ class MainActivity : Activity() {
             .show()
     }
 
+    // Più Kodi in casa (#182). Il Kodi attivo com'è adesso in prefs
+    private fun activeKodi(): SavedKodi? {
+        val host = prefs.getString("host", "").orEmpty()
+        if (host.isBlank()) return null
+        return SavedKodi("", "", host, prefs.getString("name", "").orEmpty(), prefs.getBoolean("manual", false), prefs.getString("adbHost", null))
+    }
+
+    // I Kodi salvati, con dentro l'attivo aggiornato (il suo indirizzo può essere cambiato da solo)
+    private fun savedKodis(): List<SavedKodi> {
+        val (list, id) = syncActive(kodisFromJson(prefs.getString("kodis", null)), prefs.getString("kodiActive", null), activeKodi(), UUID.randomUUID().toString())
+        storeKodis(list, id)
+        return list
+    }
+
+    private fun storeKodis(list: List<SavedKodi>, activeId: String?) {
+        prefs.edit().putString("kodis", kodisToJson(list)).apply {
+            if (activeId != null) putString("kodiActive", activeId) else remove("kodiActive")
+        }.apply()
+    }
+
+    // Gli altri Kodi salvati, senza scrivere niente: per non scambiarli con quello attivo in rete
+    private fun otherKodis(): List<SavedKodi> {
+        val activeId = prefs.getString("kodiActive", null)
+        val host = prefs.getString("host", "").orEmpty()
+        return kodisFromJson(prefs.getString("kodis", null)).filter { it.id != activeId && it.host != host }
+    }
+
+    // Nome del Kodi attivo per barra, pagina iniziale e telecomando: quello scelto nell'elenco, se no quello in rete
+    private fun activeKodiTitle(): String {
+        val activeId = prefs.getString("kodiActive", null)
+        val label = kodisFromJson(prefs.getString("kodis", null)).firstOrNull { it.id == activeId }?.label.orEmpty()
+        return label.ifBlank { prefs.getString("name", "").orEmpty().ifBlank { "Kodi" } }
+    }
+
+    // Cambia il Kodi attivo: tutto il resto (invio, coda, telecomando, tendina, widget, riquadro) legge prefs e lo segue
+    private fun useKodi(kodi: SavedKodi) {
+        savedKodis()
+        prefs.edit()
+            .putString("host", kodi.host)
+            .putString("name", kodi.name)
+            .putBoolean("manual", kodi.manual)
+            .putString("kodiActive", kodi.id)
+            .apply { if (kodi.adbHost != null) putString("adbHost", kodi.adbHost) else remove("adbHost") }
+            .apply()
+        kodiChanged()
+        toast(tr("Ora su ${kodiTitle(kodi)}", "Now on ${kodiTitle(kodi)}"))
+    }
+
+    // Dopo un cambio di Kodi: niente stato del vecchio nella barra, nella pagina iniziale e nel widget
+    private fun kodiChanged() {
+        miniNow = null
+        kodiReachable = null
+        if (home.visibility == View.VISIBLE) refreshHome() else refreshKodiCard()
+        showMini(null)
+        readMini()
+        publishShortcuts()
+    }
+
+    // Elenco dei Kodi: tocco = usa questo, pressione lunga = rinomina, cambia indirizzo o togli. Sotto, aggiungerne uno
+    // a mano o tra quelli che si annunciano in rete
+    private fun showKodis() {
+        val list = savedKodis()
+        val activeId = prefs.getString("kodiActive", null)
+        lateinit var dialog: Dialog
+        fun action(text: String, go: () -> Unit) = Button(this).apply {
+            this.text = text
+            isAllCaps = false
+            stateListAnimator = null
+            background = rounded(sys(R.color.system_accent2_100, R.color.system_accent2_700), 18)
+            setTextColor(sys(R.color.system_accent2_900, R.color.system_accent2_100))
+            setPadding(dp(16), 0, dp(16), 0)
+            setOnClickListener { dialog.dismiss(); go() }
+        }
+        val footer = section(
+            LinearLayout(this).apply {
+                addView(action(tr("Aggiungi", "Add")) { askKodiAddress(adding = true) }, LinearLayout.LayoutParams(-2, dp(40)).apply { marginEnd = dp(8) })
+                addView(action(tr("Cerca in rete", "Search the network")) { findMoreKodis() }, LinearLayout.LayoutParams(-2, dp(40)))
+            },
+            homeText(tr("Tieni premuto un Kodi per rinominarlo o toglierlo.", "Hold a Kodi to rename or remove it."), 13f, bold = false).apply {
+                maxLines = 2
+                setPadding(dp(4), dp(12), dp(4), 0)
+            },
+        ).apply { setPadding(dp(4), dp(8), dp(4), 0) }
+        dialog = choiceSheet(
+            tr("Kodi in casa", "Kodi at home"),
+            list.map { k -> Choice(kodiTitle(k), listOfNotNull(k.host, k.name.takeIf { it.isNotBlank() && it != kodiTitle(k) }).joinToString(" · ")) },
+            list.indexOfFirst { it.id == activeId },
+            footer,
+            hold = { i -> kodiOptions(list[i]) },
+        ) { i -> if (list[i].id != activeId) useKodi(list[i]) }
+    }
+
+    private fun kodiOptions(kodi: SavedKodi) {
+        val active = kodi.id == prefs.getString("kodiActive", null)
+        val list = savedKodis()
+        val actions = mutableListOf<Pair<String, () -> Unit>>(
+            tr("Rinomina", "Rename") to { renameKodi(kodi, kodiTitle(kodi)) },
+            tr("Cambia indirizzo", "Change address") to {
+                if (!active) useKodi(kodi)
+                askKodiAddress()
+            },
+        )
+        if (list.size > 1) actions += tr("Togli", "Remove") to {
+            AlertDialog.Builder(this)
+                .setTitle(tr("Togliere ${kodiTitle(kodi)}?", "Remove ${kodiTitle(kodi)}?"))
+                .setMessage(tr("Il Kodi esce dall'elenco. Puoi aggiungerlo di nuovo quando vuoi.", "The Kodi leaves the list. You can add it again any time."))
+                .setPositiveButton(tr("Togli", "Remove")) { _, _ ->
+                    val rest = withoutKodi(savedKodis(), kodi.id)
+                    storeKodis(rest, if (active) null else prefs.getString("kodiActive", null))
+                    if (active) useKodi(rest.first()) else showKodis()
+                }
+                .setNegativeButton(tr("Annulla", "Cancel"), null)
+                .show()
+        }
+        sheet(kodiTitle(kodi), section(homeText(kodi.host, 14f, bold = false).apply { setPadding(dp(24), 0, dp(24), dp(8)) }), *actions.toTypedArray())
+    }
+
+    private fun renameKodi(kodi: SavedKodi, proposed: String) {
+        val field = EditText(this).apply {
+            setText(proposed)
+            selectAll()
+            isSingleLine = true
+            hint = tr("Es. Salotto, Camera", "E.g. Living room, Bedroom")
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+        }
+        AlertDialog.Builder(this)
+            .setTitle(tr("Nome di questo Kodi", "Name of this Kodi"))
+            .setView(section(field).apply { setPadding(dp(24), dp(8), dp(24), 0) })
+            .setPositiveButton(tr("Salva", "Save")) { _, _ ->
+                storeKodis(withKodiLabel(savedKodis(), kodi.id, field.text.toString()), prefs.getString("kodiActive", null))
+                kodiChanged()
+            }
+            .setNegativeButton(tr("Annulla", "Cancel"), null)
+            .show()
+    }
+
+    // I Kodi che si annunciano in rete e non sono ancora nell'elenco: uno tocco e c'è
+    private fun findMoreKodis() {
+        toast(tr("Cerco Kodi sul Wi-Fi…", "Looking for Kodi on the Wi-Fi…"))
+        discoverKodi { found ->
+            val list = savedKodis()
+            val fresh = notSaved(list, found)
+            if (fresh.isEmpty()) {
+                toast(if (found.isEmpty()) tr("Nessun Kodi trovato in rete", "No Kodi found on the network") else tr("Sono già tutti nell'elenco", "They're all in the list already"))
+                return@discoverKodi
+            }
+            choiceSheet(tr("Aggiungi quale?", "Add which one?"), fresh.map { Choice(kodiNames[it].orEmpty().ifBlank { it }, it) }, -1) { i ->
+                val host = fresh[i]
+                val name = kodiNames[host].orEmpty()
+                storeKodis(withKodiAdded(list, SavedKodi(UUID.randomUUID().toString(), suggestedKodiLabel(list, name), host, name)), prefs.getString("kodiActive", null))
+                toast(tr("Aggiunto: tocca per usarlo", "Added: tap it to use it"))
+                showKodis()
+            }
+        }
+    }
+
     // Due modi alternativi per dire dov'è Kodi (ricerca in rete o IP scritto a mano) più l'accesso, comune a entrambi
-    private fun askKodiAddress() {
-        val saved = prefs.getString("host", "").orEmpty()
+    // adding = un Kodi in più (#182): il modulo parte vuoto e, salvato, il nuovo Kodi diventa quello attivo
+    private fun askKodiAddress(adding: Boolean = false) {
+        val saved = if (adding) "" else prefs.getString("host", "").orEmpty()
         val startManual = saved.isNotBlank() && prefs.getBoolean("manual", false)
         var chosen = if (startManual) "" else saved
         var searched = false
@@ -1857,11 +2020,14 @@ class MainActivity : Activity() {
 
         val form = section(tabs, autoPanel, manualPanel, authPanel).apply { setPadding(dp(24), dp(8), dp(24), 0) }
         AlertDialog.Builder(this)
-            .setTitle(tr("Dov'è Kodi?", "Where is Kodi?"))
+            .setTitle(if (adding) tr("Aggiungi un Kodi", "Add a Kodi") else tr("Dov'è Kodi?", "Where is Kodi?"))
             .setView(ScrollView(this).apply { addView(form) })
             .setPositiveButton(tr("Salva", "Save")) { _, _ ->
                 val manual = tabs.checkedRadioButtonId == manualTab.id
                 val newHost = if (manual) host.text.toString().trim() else chosen.ifBlank { saved }
+                if (adding && newHost.isBlank()) return@setPositiveButton
+                val before = if (adding) savedKodis() else emptyList()
+                if (adding) prefs.edit().remove("kodiActive").remove("adbHost").putString("name", "").apply()
                 prefs.edit()
                     .putString("host", newHost)
                     .putString("name", if (manual) "" else kodiNames[newHost] ?: prefs.getString("name", ""))
@@ -1873,6 +2039,13 @@ class MainActivity : Activity() {
                     network == null -> {}
                     typed.first.isEmpty() -> saveLogins(replaceLogin(loadLogins(), newHost, prefs.getString("name", "").orEmpty(), network, null))
                     typed != login || newHost != saved -> storeLogin(newHost, network, typed)
+                }
+                if (adding) {
+                    val list = savedKodis()
+                    val added = list.firstOrNull { it.id == prefs.getString("kodiActive", null) }
+                    kodiChanged()
+                    // Un nome per distinguerlo dagli altri, se è davvero nuovo
+                    if (added != null && before.none { it.id == added.id }) renameKodi(added, suggestedKodiLabel(before, added.name))
                 }
             }
             .setNegativeButton(tr("Annulla", "Cancel"), null)
@@ -1940,7 +2113,9 @@ class MainActivity : Activity() {
 
         val close = iconButton(it.franc.casttokodi.R.drawable.ic_arrow_down, tr("Chiudi", "Close")) { dialog.dismiss() }
         val chip = TextView(this).apply {
-            text = prefs.getString("name", "").orEmpty().ifBlank { "Kodi" }
+            text = activeKodiTitle()
+            // Con più Kodi salvati (#182) il nome porta all'elenco per cambiarlo
+            if (savedKodis().size > 1) setOnClickListener { dialog.dismiss(); showKodis() }
             textSize = 13f
             typeface = Typeface.DEFAULT_BOLD
             maxLines = 1
@@ -2630,17 +2805,24 @@ class MainActivity : Activity() {
         val login = savedLogin(host, currentNetwork())
         val adbHost = prefs.getString("adbHost", null)
         val autoNext = prefs.getInt("autoNext", DEFAULT_AUTO_NEXT)
+        val kodis = savedKodis()
         fun then(action: () -> Unit): () -> Unit = { dialog.dismiss(); action() }
         val content = section(
             settingsHeading("Kodi"),
             settingsRow(it.franc.casttokodi.R.drawable.ic_remote,
-                prefs.getString("name", "").orEmpty().ifBlank { tr("Dov'è Kodi?", "Where is Kodi?") },
+                if (host.isBlank()) tr("Dov'è Kodi?", "Where is Kodi?") else activeKodiTitle(),
                 if (host.isBlank()) tr("Non ancora scelto", "Not chosen yet") else listOfNotNull(
                     host,
                     if (prefs.getBoolean("manual", false)) tr("scritto a mano", "typed by hand") else tr("trovato da solo", "found by itself"),
                     if (login != null) tr("accesso con ${login.first}", "login as ${login.first}") else null,
                 ).joinToString(" · "),
                 then { askKodiAddress() }),
+            if (kodis.size > 1) settingsRow(it.franc.casttokodi.R.drawable.ic_remote, tr("Kodi in casa", "Kodi at home"),
+                kodis.joinToString(", ") { kodiTitle(it) } + tr(" · tieni premuta la barra di Kodi per cambiarlo", " · hold the Kodi bar to switch"),
+                then { showKodis() })
+            else settingsRow(it.franc.casttokodi.R.drawable.ic_remote, tr("Aggiungi un altro Kodi", "Add another Kodi"),
+                tr("Un'altra Fire TV, un box o un PC con Kodi", "Another Fire TV, a box or a PC with Kodi"),
+                then { askKodiAddress(adding = host.isNotBlank()) }),
             settingsRow(it.franc.casttokodi.R.drawable.ic_power, tr("Accendi la TV e apri Kodi", "Turn on the TV and open Kodi"),
                 if (adbHost != null) tr("Fire TV a $adbHost", "Fire TV at $adbHost") else tr("Serve il debug ADB sulla Fire TV", "Needs ADB debugging on the Fire TV"),
                 then { wakeKodi() }),
@@ -2815,6 +2997,8 @@ class MainActivity : Activity() {
         }
         return homeCard().apply {
             gravity = Gravity.CENTER_VERTICAL
+            // Pressione lunga: scegli un altro Kodi (#182)
+            setOnLongClickListener { showKodis(); true }
             addView(badge, LinearLayout.LayoutParams(dp(40), dp(40)))
             addView(section(homeKodiTitle, homeKodiStatus), LinearLayout.LayoutParams(0, -2, 1f).apply {
                 marginStart = dp(16)
@@ -2827,7 +3011,7 @@ class MainActivity : Activity() {
     private fun refreshKodiCard() {
         if (!::homeKodiTitle.isInitialized) return
         val host = prefs.getString("host", "").orEmpty()
-        val name = prefs.getString("name", "").orEmpty().ifBlank { "Kodi" }
+        val name = activeKodiTitle()
         val playing = miniNow?.takeIf { it.playerId != null }
         homeKodiTitle.text = if (host.isBlank()) tr("Kodi non ancora scelto", "Kodi not chosen yet") else name
         homeKodiStatus.text = when {
@@ -2969,6 +3153,8 @@ class MainActivity : Activity() {
             isClickable = true
             contentDescription = tr("Kodi: tocca per il telecomando", "Kodi: tap for the remote")
             setOnClickListener { showPlayer() }
+            // Pressione lunga: scegli un altro Kodi (#182)
+            setOnLongClickListener { showKodis(); true }
             addView(row, FrameLayout.LayoutParams(-1, dp(64)))
             addView(miniProgress, FrameLayout.LayoutParams(-1, dp(3), Gravity.BOTTOM))
             visibility = View.GONE
@@ -3036,7 +3222,7 @@ class MainActivity : Activity() {
         val dot = if (playing != null) sys(R.color.system_accent1_500, R.color.system_accent1_200) else sys(R.color.system_neutral2_400, R.color.system_neutral2_500)
         miniStatus.setCompoundDrawablesRelativeWithIntrinsicBounds(circle(dot).apply { setSize(dp(8), dp(8)) }, null, null, null)
         if (playing == null || !video) {
-            miniTitle.text = prefs.getString("name", "").orEmpty().ifBlank { "Kodi" }
+            miniTitle.text = activeKodiTitle()
             miniStatus.text = if (playing != null) tr("Acceso, niente in riproduzione", "On, nothing playing") else tr("Spento o non raggiungibile", "Off or not reachable")
             miniProgress.visibility = View.GONE
             // Spento: il pulsante accende la TV; acceso e fermo: non serve
@@ -3194,7 +3380,7 @@ class MainActivity : Activity() {
 
     // Pannello dal basso con un elenco di scelte, la spunta su quella attuale (checked, -1 nessuna); al tocco si chiude
     // e chiama pick con la posizione; footer, se c'è, va sotto le scelte
-    private fun choiceSheet(title: String, choices: List<Choice>, checked: Int, footer: View? = null, pick: (Int) -> Unit): Dialog {
+    private fun choiceSheet(title: String, choices: List<Choice>, checked: Int, footer: View? = null, hold: ((Int) -> Unit)? = null, pick: (Int) -> Unit): Dialog {
         lateinit var dialog: Dialog
         val list = section().apply { setPadding(dp(16), 0, dp(16), dp(16)) }
         choices.forEachIndexed { i, choice ->
@@ -3206,6 +3392,7 @@ class MainActivity : Activity() {
                 background = if (selected) rounded(sys(R.color.system_accent1_100, R.color.system_accent1_800), 16)
                     else RippleDrawable(ColorStateList.valueOf(0x33808080), null, GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(Color.WHITE) })
                 setOnClickListener { dialog.dismiss(); pick(i) }
+                if (hold != null) setOnLongClickListener { dialog.dismiss(); hold(i); true }
             }
             choice.image?.let { picture ->
                 row.addView(ImageView(this).apply {
@@ -3784,7 +3971,7 @@ class MainActivity : Activity() {
             var found = emptyList<String>()
             runOnUiThread { discoverKodi { found = it; searched.countDown() } }
             searched.await(10, TimeUnit.SECONDS)
-            show(announceStep(host, found))
+            show(announceStep(host, found.filter { it !in otherKodis().map { k -> k.host } }))
             val adbIp = prefs.getString("adbHost", null) ?: ipv4Of(host)
             if (adbIp != null) progress(tr("Guardo il debug ADB della Fire TV…", "Checking the Fire TV's ADB debugging…"))
             show(adbStep(adbIp, adbIp != null && findAdb(listOf(adbIp), timeout = 1500).isNotEmpty()))

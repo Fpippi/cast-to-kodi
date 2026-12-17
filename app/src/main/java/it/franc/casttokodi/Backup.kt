@@ -37,6 +37,8 @@ val BACKED_UP: Map<String, BackupPart> = mapOf(
     "host" to BackupPart.SETTINGS,
     "name" to BackupPart.SETTINGS,
     "manual" to BackupPart.SETTINGS,
+    "kodis" to BackupPart.SETTINGS,
+    "kodiActive" to BackupPart.SETTINGS,
     "autoNext" to BackupPart.SETTINGS,
     "autoNextMigrated" to BackupPart.SETTINGS,
     "intro" to BackupPart.SETTINGS,
@@ -211,6 +213,7 @@ fun mergeWith(local: Map<String, Any?>, backup: Backup): Restore {
     (theirs["shows"] as? String)?.let { write["shows"] = showsToJson(mergeShows(showsFromJson(local["shows"] as? String), showsFromJson(it))) }
     (theirs["siteHosts"] as? String)?.let { write["siteHosts"] = mergeObjects(local["siteHosts"] as? String, it) }
     (theirs["queueTitles"] as? String)?.let { write["queueTitles"] = mergeObjects(local["queueTitles"] as? String, it) }
+    (theirs["kodis"] as? String)?.let { write["kodis"] = mergeKodis(local["kodis"] as? String, it) }
 
     val localAt = local["lastAt"] as? Long ?: 0L
     val theirAt = theirs["lastAt"] as? Long ?: 0L
@@ -219,7 +222,7 @@ fun mergeWith(local: Map<String, Any?>, backup: Backup): Restore {
     }
 
     BACKED_UP.filterValues { it == BackupPart.SETTINGS }.keys.forEach { key ->
-        if (key == "queueTitles") return@forEach
+        if (key == "queueTitles" || key == "kodis") return@forEach
         val value = theirs[key] ?: return@forEach
         if (local[key] == null || local[key] == "") write[key] = value
     }
