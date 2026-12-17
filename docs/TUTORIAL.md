@@ -97,6 +97,12 @@ Da fare **una volta sola**, con il telecomando della Fire TV. I passaggi dettagl
 Fatto: in fondo compare la **barra di Kodi**, e nella pagina iniziale il riquadro di Kodi mostra il suo nome. Per cambiare
 queste scelte in futuro: **⋮ → Impostazioni → Kodi**.
 
+**Più Kodi in casa** (es. Fire TV in salotto e box in camera): **⋮ → Impostazioni → Aggiungi un altro Kodi**, poi dagli
+un nome ("Camera"). Da lì in avanti **tieni premuta la barra di Kodi** in fondo (o il riquadro di Kodi nella pagina
+iniziale) e tocca quello a cui mandare i video: invio, coda, telecomando, tendina, widget e timer passano a quello.
+Nello stesso pannello **Cerca in rete** aggiunge con un tocco i Kodi che si annunciano sul Wi-Fi, e tenendo premuto un
+Kodi lo rinomini, gli cambi indirizzo o lo togli. Utente e password restano salvati per ognuno.
+
 > [!TIP]
 > - Se la Fire TV cambia indirizzo (succede dopo un riavvio del router), all'invio l'app la ritrova da sola.
 > - La password resta solo sul telefono, cifrata, ed è legata alla rete di casa: su un'altra rete l'app la richiede.

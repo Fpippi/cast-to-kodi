@@ -100,6 +100,12 @@ To do **once only**, with the Fire TV remote. The detailed steps to install Kodi
 Done: the **Kodi bar** shows up at the bottom, and on the home page the Kodi card shows its name. To change these
 choices later: **⋮ → Settings → Kodi**.
 
+**More than one Kodi at home** (e.g. a Fire TV in the living room and a box in the bedroom): **⋮ → Settings → Add
+another Kodi**, then give it a name ("Bedroom"). From then on **hold the Kodi bar** at the bottom (or the Kodi card on
+the home page) and tap the one to send videos to: sending, queue, remote, notification shade, widget and timer all
+switch to it. In the same panel **Search the network** adds the Kodi announcing themselves on the Wi-Fi with one tap,
+and holding a Kodi lets you rename it, change its address or remove it. Username and password stay saved for each one.
+
 > [!TIP]
 > - If the Fire TV changes address (it happens after a router restart), the app finds it again by itself when sending.
 > - The password stays only on the phone, encrypted, and is tied to the home network: on another network the app asks again.
