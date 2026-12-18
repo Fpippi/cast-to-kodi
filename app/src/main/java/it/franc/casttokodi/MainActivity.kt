@@ -121,6 +121,7 @@ import it.franc.casttokodi.sites.isAnimeUnityEpisode
 import it.franc.casttokodi.sites.SATURN_STREAM_JS
 import it.franc.casttokodi.sites.animeSaturnEpisodePath
 import it.franc.casttokodi.sites.animeSaturnNext
+import it.franc.casttokodi.sites.animeSaturnNextPaths
 import it.franc.casttokodi.sites.isAnimeSaturn
 import it.franc.casttokodi.sites.isAnimeSaturnEpisode
 import it.franc.casttokodi.sites.animeUnitySeries
@@ -1450,15 +1451,23 @@ class MainActivity : Activity() {
         null
     }
 
-    // AnimeUnity: dopo l'invio si accodano da soli gli N episodi successivi, subito dopo quello mandato.
-    // L'elenco degli episodi e il player di ognuno si leggono dalla pagina del sito, il link video dal player.
+    // AnimeUnity e AnimeSaturn (#183): dopo l'invio si accodano da soli gli N episodi successivi, subito dopo quello mandato.
+    // AnimeUnity: l'elenco degli episodi e il player di ognuno si leggono dalla pagina del sito, il link video dal player.
+    // AnimeSaturn: vedi queueNextSaturn
     private fun queueNextEpisodes(kodi: Kodi, page: String, after: Int, userAgent: String, title: String) {
         val uri = Uri.parse(page)
-        val sentEpisode = if (historyOn()) episodeFromPage(uri.host, uri.path, uri.encodedQuery, title) else null
+        // Solo dopo Manda a Kodi dalla pagina aperta (non da Riprendi su Kodi o ⏭)
+        if (web.url != page && page != pageUrl) return
+        // AnimeSaturn: dalla pagina del player (/watch?file=…) l'episodio è l'ultima pagina -ep- aperta prima
+        val saturnPath = animeSaturnEpisodePath(uri.host, uri.path, historyPaths())
+        val sentEpisode = if (!historyOn()) null
+            else if (saturnPath != null) episodeFromPage(uri.host, saturnPath, null, title)
+            else episodeFromPage(uri.host, uri.path, uri.encodedQuery, title)
         // Quanti: la scelta della serie (pannello della serie), se no quella di ⋮ → Impostazioni
         val count = autoNextOf(loadShows(), sentEpisode?.key, prefs.getInt("autoNext", DEFAULT_AUTO_NEXT))
-        if (count <= 0 || !isAnimeUnityEpisode(uri.host, uri.path)) return
-        if (web.url != page) return
+        if (count <= 0) return
+        if (saturnPath != null) return queueNextSaturn(kodi, uri, saturnPath, count, after, userAgent, title, sentEpisode)
+        if (!isAnimeUnityEpisode(uri.host, uri.path) || web.url != page) return
         val base = uri.path.orEmpty().trimEnd('/').substringBeforeLast('/')
         web.evaluateJavascript(NEXT_EPISODES_JS.replace("COUNT", count.toString())) { result ->
             val reply = runCatching { (JSONTokener(result).nextValue() as? String)?.let { JSONObject(it) } }.getOrNull()
@@ -1512,6 +1521,62 @@ class MainActivity : Activity() {
             }
             queueAt(0)
         }
+    }
+
+    // AnimeSaturn (#183): gli episodi dopo si ricavano dall'indirizzo (-ep-<N+1>, -ep-<N+2>…) e ognuno si apre, uno
+    // alla volta, in un WebView invisibile come per Riprendi su Kodi (saturnStream). Ci si ferma al primo che non è
+    // ancora uscito (404) senza avvisi, o al primo che non va (con un avviso solo se il sito è cambiato o Kodi rifiuta).
+    // Come + Coda non si accoda un link che scade prima del suo turno, se la scadenza si legge dal link
+    private fun queueNextSaturn(kodi: Kodi, uri: Uri, path: String, count: Int, after: Int, userAgent: String, title: String, sentEpisode: EpisodePage?) {
+        val next = animeSaturnNextPaths(path, count)
+        val origin = "${uri.scheme}://${uri.host}"
+        val queuedNumbers = mutableListOf<Int>()
+        fun summary() {
+            if (queuedNumbers.isNotEmpty()) toast(tr("In coda anche: episodio ${queuedNumbers.joinToString(", ")}", "Also queued: episode ${queuedNumbers.joinToString(", ")}"))
+        }
+        fun queueAt(i: Int) {
+            if (i >= next.size || isFinishing) return summary()
+            val (number, nextPath) = next[i]
+            saturnStream("$origin$nextPath", userAgent, onMissing = {
+                // Non ancora uscito: niente avvisi, se non "era l'ultimo" quando non si è accodato niente
+                if (i == 0) toast(tr("Era l'ultimo episodio uscito", "That was the latest episode out")) else summary()
+            }, onFail = { hidden, lastPage, error ->
+                val finish = { changed: Boolean ->
+                    web.post { hidden.destroy() }
+                    if (!changed) {
+                        summary()
+                        toast(tr("Episodio $number non messo in coda: aprilo e usa + Coda", "Episode $number not queued: open it and use + Queue"))
+                        ErrorLog.record(tr("Episodio $number non messo in coda", "Episode $number not queued"), siteChangedDetail(autoQueueFeature(), lastPage, error ?: "timeout", null))
+                    }
+                }
+                if (error == null) finish(false) else checkSiteChange(hidden, lastPage, autoQueueFeature(), error, finish)
+            }) { stream, referer, episodePage ->
+                thread {
+                    var file: String? = null
+                    val problem = try {
+                        kodi.insertAt(after + 1 + i, {
+                            kodiItem(stream, referer, userAgent, nextEpisodeTitle(title, number.toString())).also { file = it.getString("file") }
+                        }) { expiryProblem(stream, it) }
+                    } catch (e: Exception) {
+                        "Kodi: ${e.message}"
+                    }
+                    runOnUiThread {
+                        if (problem != null) {
+                            summary()
+                            return@runOnUiThread notice(tr("Episodio $number non messo in coda", "Episode $number not queued"), problem)
+                        }
+                        if (sentEpisode != null && file != null) {
+                            val page = Uri.parse(episodePage)
+                            val queued = EpisodePage(sentEpisode.key, sentEpisode.site, sentEpisode.series, null, number, page.path ?: nextPath)
+                            recordSent(queued, page.host ?: uri.host.orEmpty(), file!!, playing = false, video = null)
+                        }
+                        queuedNumbers += number
+                        queueAt(i + 1)
+                    }
+                }
+            }
+        }
+        queueAt(0)
     }
 
     // Il link video (playlist VixCloud con token) esiste solo dentro la pagina del player: la si carica in un
@@ -2827,7 +2892,7 @@ class MainActivity : Activity() {
                 if (adbHost != null) tr("Fire TV a $adbHost", "Fire TV at $adbHost") else tr("Serve il debug ADB sulla Fire TV", "Needs ADB debugging on the Fire TV"),
                 then { wakeKodi() }),
             settingsHeading(tr("Siti", "Sites")),
-            settingsRow(it.franc.casttokodi.R.drawable.ic_queue, tr("AnimeUnity: episodi successivi", "AnimeUnity: next episodes"), autoNextLabel(autoNext),
+            settingsRow(it.franc.casttokodi.R.drawable.ic_queue, tr("Anime: episodi successivi", "Anime: next episodes"), autoNextLabel(autoNext),
                 then { askAutoNext() }),
             settingsRow(it.franc.casttokodi.R.drawable.ic_skip_next, tr("Salta sigla", "Skip intro"),
                 skipModeLabel(KodiAccess.aniSkipOn(prefs), generalIntro()) + tr(" · per le serie senza una scelta loro", " · for series without their own choice"),
@@ -2885,7 +2950,7 @@ class MainActivity : Activity() {
     private fun askAutoNext() {
         val options = (0..MAX_AUTO_NEXT).map { autoNextLabel(it) }.toTypedArray()
         AlertDialog.Builder(this)
-            .setTitle(tr("AnimeUnity: episodi successivi", "AnimeUnity: next episodes"))
+            .setTitle(tr("Anime: episodi successivi", "Anime: next episodes"))
             .setSingleChoiceItems(options, prefs.getInt("autoNext", DEFAULT_AUTO_NEXT).coerceIn(0, MAX_AUTO_NEXT)) { d, i ->
                 prefs.edit().putInt("autoNext", i).apply()
                 d.dismiss()
@@ -5201,7 +5266,7 @@ class MainActivity : Activity() {
                 false -> tr("Spento", "Off")
             }) { chooseNewEpisodes(show) }
         }
-        if (isAnimeUnityEpisode(host, show.current.path)) {
+        if (autoQueuesNext(host, show.current.path)) {
             val general = prefs.getInt("autoNext", DEFAULT_AUTO_NEXT)
             setting(it.franc.casttokodi.R.drawable.ic_queue, tr("Episodi successivi", "Next episodes"),
                 show.autoNext?.let { autoNextLabel(it) } ?: tr("Come nelle Impostazioni: ${autoNextLabel(general).replaceFirstChar { it.lowercase() }}", "As in Settings: ${autoNextLabel(general).replaceFirstChar { it.lowercase() }}")) {
@@ -5302,14 +5367,30 @@ class MainActivity : Activity() {
         val name = "${show.title} Episodio ${target.number}" // non tradurre: come i nomi del sito
         val userAgent = web.settings.userAgentString
         toast(tr("Preparo l'episodio ${target.number} per Kodi…", "Getting episode ${target.number} ready for Kodi…"))
+        if (isAnimeSaturn(Uri.parse(url).host)) {
+            return saturnStream(url, userAgent, onMissing = {
+                toast(tr("L'episodio ${target.number} non c'è ancora sul sito", "Episode ${target.number} isn't on the site yet"))
+            }, onFail = { hidden, lastPage, error ->
+                val finish = { changed: Boolean ->
+                    web.post { hidden.destroy() }
+                    if (!changed) {
+                        toast(tr("Non riesco a mandarlo da qui: avvia il player e premi Manda a Kodi", "Can't send it from here: start the player and tap Send to Kodi"))
+                        ErrorLog.record(tr("Riprendi su Kodi non riuscito", "Resume on Kodi failed"), siteChangedDetail(resumeFeature(), lastPage, error ?: "timeout", null))
+                    }
+                    open(url)
+                }
+                if (error == null) finish(false) else checkSiteChange(hidden, lastPage, resumeFeature(), error, finish)
+            }) { stream, referer, episodePage ->
+                rememberSite(Uri.parse(episodePage).host)
+                sendToKodi(Video(stream, referer, name, true), queued = false, page = episodePage, name = name)
+            }
+        }
         val hidden = WebView(this)
         hidden.settings.javaScriptEnabled = true
         hidden.settings.domStorageEnabled = true
         hidden.settings.userAgentString = userAgent
-        // AnimeSaturn: il player dentro l'iframe chiede il video da solo, anche senza un tocco
-        hidden.settings.mediaPlaybackRequiresUserGesture = false
         var done = false
-        // L'ultimo errore degli script nella pagina caricata (lastPage): allo scadere del tempo dice se il sito è cambiato (#174)
+        // L'ultimo errore dello script nella pagina caricata (lastPage): allo scadere del tempo dice se il sito è cambiato (#174)
         var lastError: String? = null
         var lastPage = url
         fun giveUp() {
@@ -5326,66 +5407,12 @@ class MainActivity : Activity() {
             }
             if (error == null) finish(false) else checkSiteChange(hidden, lastPage, resumeFeature(), error, finish)
         }
-        // AnimeSaturn: dalla pagina dell'episodio il link del video con SATURN_STREAM_JS, che legge la pagina del player.
-        // Se la può leggere solo aprendola, la si apre in questo WebView (al massimo due volte: anche il player di
-        // riserva, &s=alt). Senza risultato si aspetta (Cloudflare, episodio che non c'è) fino al tempo massimo.
-        // Con il player in un iframe su un altro dominio il link si prende quando il player lo chiede (caught)
-        var episodePage = url
-        var hops = 0
-        fun caught(stream: String, referer: String) {
-            if (done) return
-            done = true
-            web.post { hidden.destroy() }
-            rememberSite(Uri.parse(episodePage).host)
-            sendToKodi(Video(stream, referer, name, true), queued = false, page = episodePage, name = name)
-        }
-        fun saturn(view: WebView, loaded: String) {
-            if (!Uri.parse(loaded).path.orEmpty().startsWith("/watch")) episodePage = loaded
-            view.evaluateJavascript(SATURN_STREAM_JS) { result ->
-                if (done) return@evaluateJavascript
-                val info = runCatching { JSONObject(JSONTokener(result).nextValue() as String) }.getOrNull()
-                lastPage = loaded
-                lastError = when {
-                    info == null -> "script"
-                    info.optBoolean("frame") -> "frame"
-                    else -> info.optString("error").ifBlank { null }
-                }
-                if (info == null) return@evaluateJavascript
-                if (info.optBoolean("missing")) {
-                    done = true
-                    web.post { hidden.destroy() }
-                    return@evaluateJavascript toast(tr("L'episodio ${target.number} non c'è ancora sul sito", "Episode ${target.number} isn't on the site yet"))
-                }
-                val stream = info.optString("stream").takeIf { it.startsWith("http") }
-                val watch = info.optString("watch").takeIf { it.startsWith("http") }
-                if (stream == null) {
-                    if (watch != null && hops < 2) { hops++; view.loadUrl(watch) }
-                    return@evaluateJavascript
-                }
-                done = true
-                web.post { hidden.destroy() }
-                rememberSite(Uri.parse(episodePage).host)
-                sendToKodi(Video(stream, watch ?: loaded, name, true), queued = false, page = episodePage, name = name)
-            }
-        }
         hidden.webViewClient = object : WebViewClient() {
             // Solo i redirect HTTP (il sito che cambia dominio): i salti fatti da JS (pubblicità) no
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = !request.isRedirect
 
-            // Su un thread di background, anche per gli iframe: il primo video che non è pubblicità
-            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                if (!isAnimeSaturn(Uri.parse(episodePage).host) || !isVideoPath(request.url.path)) return null
-                val video = request.url.toString()
-                val referer = request.requestHeaders["Referer"] ?: episodePage
-                if (videoFor(video, referer, request.url.host, request.url.path, request.url.encodedQuery) != null) {
-                    runOnUiThread { caught(video, referer) }
-                }
-                return if (request.method == "GET" && isHlsPath(request.url.path)) capturePlaylist(request) else null
-            }
-
             override fun onPageFinished(view: WebView, loaded: String) {
                 if (done) return
-                if (isAnimeSaturn(Uri.parse(loaded).host)) return saturn(view, loaded)
                 view.evaluateJavascript(EPISODE_INFO_JS) { result ->
                     val info = runCatching { JSONObject(JSONTokener(result).nextValue() as String) }.getOrNull()
                     lastPage = loaded
@@ -5410,6 +5437,90 @@ class MainActivity : Activity() {
         }
         hidden.loadUrl(url)
         web.postDelayed({ giveUp() }, 25_000)
+    }
+
+    // AnimeSaturn: il link del video di un episodio (url), senza aprirlo qui. La pagina si carica in un WebView invisibile
+    // (stessi cookie del sito, quindi anche Cloudflare già passato) e il link si legge con SATURN_STREAM_JS, che legge la
+    // pagina del player. Se la può leggere solo aprendola, la si apre in questo WebView (al massimo due volte: anche il
+    // player di riserva, &s=alt). Con il player in un iframe su un altro dominio il link si prende quando il player lo
+    // chiede (shouldInterceptRequest). Senza risultato si aspetta (Cloudflare) fino al tempo massimo.
+    // Usato da Riprendi su Kodi e dall'accodamento automatico (#183). Un solo esito, sul thread principale:
+    // onFound(link, Referer, pagina dell'episodio), onMissing (404: l'episodio non è ancora uscito) o
+    // onFail(WebView, ultima pagina, ultimo errore degli script): il WebView resta aperto per checkSiteChange e lo
+    // distrugge chi lo riceve
+    private fun saturnStream(
+        url: String, userAgent: String, onMissing: () -> Unit, onFail: (WebView, String, String?) -> Unit,
+        onFound: (stream: String, referer: String, episodePage: String) -> Unit,
+    ) {
+        val hidden = WebView(this)
+        hidden.settings.javaScriptEnabled = true
+        hidden.settings.domStorageEnabled = true
+        hidden.settings.userAgentString = userAgent
+        // Il player dentro l'iframe chiede il video da solo, anche senza un tocco
+        hidden.settings.mediaPlaybackRequiresUserGesture = false
+        var done = false
+        var lastError: String? = null
+        var lastPage = url
+        var episodePage = url
+        var hops = 0
+        fun found(stream: String, referer: String) {
+            if (done) return
+            done = true
+            web.post { hidden.destroy() }
+            onFound(stream, referer, episodePage)
+        }
+        fun read(view: WebView, loaded: String) {
+            if (!Uri.parse(loaded).path.orEmpty().startsWith("/watch")) episodePage = loaded
+            view.evaluateJavascript(SATURN_STREAM_JS) { result ->
+                if (done) return@evaluateJavascript
+                val info = runCatching { JSONObject(JSONTokener(result).nextValue() as String) }.getOrNull()
+                lastPage = loaded
+                lastError = when {
+                    info == null -> "script"
+                    info.optBoolean("frame") -> "frame"
+                    else -> info.optString("error").ifBlank { null }
+                }
+                if (info == null) return@evaluateJavascript
+                if (info.optBoolean("missing")) {
+                    done = true
+                    web.post { hidden.destroy() }
+                    return@evaluateJavascript onMissing()
+                }
+                val stream = info.optString("stream").takeIf { it.startsWith("http") }
+                val watch = info.optString("watch").takeIf { it.startsWith("http") }
+                if (stream == null) {
+                    if (watch != null && hops < 2) { hops++; view.loadUrl(watch) }
+                    return@evaluateJavascript
+                }
+                found(stream, watch ?: loaded)
+            }
+        }
+        hidden.webViewClient = object : WebViewClient() {
+            // Solo i redirect HTTP (il sito che cambia dominio): i salti fatti da JS (pubblicità) no
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = !request.isRedirect
+
+            // Su un thread di background, anche per gli iframe: il primo video che non è pubblicità
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                if (!isVideoPath(request.url.path)) return null
+                val video = request.url.toString()
+                val referer = request.requestHeaders["Referer"] ?: episodePage
+                if (videoFor(video, referer, request.url.host, request.url.path, request.url.encodedQuery) != null) {
+                    runOnUiThread { found(video, referer) }
+                }
+                return if (request.method == "GET" && isHlsPath(request.url.path)) capturePlaylist(request) else null
+            }
+
+            override fun onPageFinished(view: WebView, loaded: String) {
+                if (!done) read(view, loaded)
+            }
+        }
+        hidden.loadUrl(url)
+        web.postDelayed({
+            if (!done) {
+                done = true
+                onFail(hidden, lastPage, lastError)
+            }
+        }, 25_000)
     }
 
     // Avviso sotto la barra quando si apre dal sito (o da Google) una serie che si sta guardando, ma non l'episodio da

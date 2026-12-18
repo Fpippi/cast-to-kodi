@@ -135,6 +135,7 @@ Extra features that only apply to some sites or players. The rest of the app wor
 - **New episode**: once a day, on Wi-Fi, the app checks whether the `-ep-<number+1>` page exists and, when it shows up, sends the notification with **Send to Kodi** and **Open**.
 - In **Keep watching** the series and the episode number are recognised from the address (`/<series>-ep-<number>/`, or `/ep/<series>-ep-<number>` with the player on a separate `/watch?file=…` page, which the app ties to the episode page you came from).
 - ⏭ when the queue is over, **Resume on Kodi** and the widget send the episode without opening the page: the app opens the next episode (`-ep-<number+1>`) in a hidden WebView and takes the video link from the player, even when the player sits in a frame from another site. If the next episode isn't out yet it says so.
+- If you turn it on (same choice as above: **⋮ → Settings**, or per series in its panel; off by default), after **Send to Kodi** the app queues the following episodes by itself in the same way (`-ep-<number+1>`, `-ep-<number+2>`…), up to 3. It stops quietly at the first one that isn't out yet.
 
 ### 🎞️ VixCloud player (on any site that uses it)
 
