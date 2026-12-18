@@ -2,7 +2,8 @@ package it.franc.casttokodi.sites
 
 import it.franc.casttokodi.domainOf
 
-// Addon AnimeSaturn: ⏭ con la coda finita, "Riprendi su Kodi" e il widget mandano l'episodio senza aprirlo.
+// Addon AnimeSaturn: ⏭ con la coda finita, "Riprendi su Kodi" e il widget mandano l'episodio senza aprirlo, e dopo
+// l'invio si possono accodare da soli gli episodi successivi (#183).
 // Il sito ha la scheda della serie (/anime/<slug>/) e una pagina per episodio (/<slug>-ep-<N>/, letta il 2026-10-30
 // su animesaturn.ro: un WordPress) con il player in un iframe (/wp-content/themes/…/player/?source=…&url=…) che a sua
 // volta apre in un iframe il player vero, su un altro dominio (cdn2.megaplay.su/e/<id>, non letto: bloccato dalla
@@ -40,6 +41,19 @@ fun animeSaturnNext(path: String?): Pair<Int, String>? {
     val (ep, slug, number, slash) = match.destructured
     val next = (number.toIntOrNull() ?: return null) + 1
     return next to "/$ep$slug-ep-$next$slash"
+}
+
+// I count episodi dopo, per l'accodamento automatico (#183): "/chainsaw-man-ita-ep-1/", 2 ->
+// [2 to "/chainsaw-man-ita-ep-2/", 3 to "/chainsaw-man-ita-ep-3/"]. Se non sono ancora usciti lo dice la pagina (404)
+fun animeSaturnNextPaths(path: String?, count: Int): List<Pair<Int, String>> {
+    val out = mutableListOf<Pair<Int, String>>()
+    var at = path
+    repeat(count.coerceAtLeast(0)) {
+        val next = animeSaturnNext(at) ?: return out
+        out += next
+        at = next.second
+    }
+    return out
 }
 
 // Nome della serie dall'indirizzo, quando la pagina non lo dice: "/anime/chainsaw-man-ita" -> "chainsaw man ita"

@@ -135,6 +135,7 @@ Funzioni in più che valgono solo per alcuni siti o player. Il resto dell'app fu
 - **Episodio nuovo**: una volta al giorno, col Wi-Fi, l'app guarda se la pagina `-ep-<numero+1>` c'è e, quando compare, manda la notifica con **Manda a Kodi** e **Apri**.
 - In **Continua a guardare** la serie e il numero dell'episodio si riconoscono dall'indirizzo (`/<serie>-ep-<numero>/`, oppure `/ep/<serie>-ep-<numero>` con il player in una pagina a parte `/watch?file=…`, che l'app lega alla pagina dell'episodio da cui ci sei arrivato).
 - ⏭ a coda finita, **Riprendi su Kodi** e il widget mandano l'episodio senza aprire la pagina: l'app apre l'episodio dopo (`-ep-<numero+1>`) in un WebView invisibile e prende il link del video dal player, anche quando il player sta in un riquadro di un altro sito. Se l'episodio dopo non è ancora uscito lo dice.
+- Se lo accendi (stessa scelta di sopra: **⋮ → Impostazioni**, o per ogni serie nel suo pannello; spento di default), dopo **Manda a Kodi** l'app accoda da sola allo stesso modo gli episodi successivi (`-ep-<numero+1>`, `-ep-<numero+2>`…), fino a 3. Si ferma in silenzio al primo che non è ancora uscito.
 
 ### 🎞️ Player VixCloud (su qualunque sito lo usi)
 
