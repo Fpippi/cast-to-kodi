@@ -287,9 +287,9 @@ next one by itself. The app never clears it.
 3. Open episode 3, start the player, press **+**.
 4. Put the phone down: the TV goes on by itself 1 → 2 → 3.
 
-### On anime sites with the VixCloud player it can do it by itself (if you turn it on)
+### On the anime sites it knows it can do it by itself (if you turn it on)
 
-On the anime site it knows (VixCloud player) the app can queue the following episodes by itself, so you don't have to press **+** for each one.
+On the anime sites it knows (the one with the VixCloud player and those with `/<series>-ep-<number>/` pages) the app can queue the following episodes by itself, so you don't have to press **+** for each one.
 **It is off by default.** To turn it on: **⋮ → Settings →** the **next episodes** item and pick how many
 episodes to queue (at most 3). For a single series you change it from its panel in *Keep watching* →
 **Next episodes**.
@@ -297,6 +297,8 @@ episodes to queue (at most 3). For a single series you change it from its panel 
 From then on, after **Send to Kodi** (or **+**) the app queues the following episodes and says
 *"Also queued: episode …"*. If the site changes and the app can't do it, it tells you:
 in that case use **+** by hand.
+On sites with `-ep-<number>` pages the app opens the following episodes one at a time, without showing them: it takes
+a few seconds for each, and it stops by itself at the first one that isn't out yet.
 
 ### When the app doesn't queue (and why)
 
@@ -359,7 +361,7 @@ a row that scrolls sideways, with a card for each series, the most recent on the
   - **Episodes on MyAnimeList**: if the site splits a season into *part 1* and *part 2* that is a single entry on
     MyAnimeList, write here that "episode 1 on the site is 13". When the title says *part 2* the app suggests it.
   - **Resume**: from the exact point or a few seconds earlier (5, 10, 15, 30), to pick up the thread.
-  - **Next episodes** (only on the anime site with the VixCloud player): how many to queue by
+  - **Next episodes** (on the anime sites the app knows): how many to queue by
     themselves for this series, or the same as in Settings.
   - **New episodes** (on the anime sites the app knows): *Notify me*, *Don't notify me* or *As in Settings*.
 - **New episode**: on the anime sites the app knows, once a day (on Wi-Fi only) the app checks whether the episode

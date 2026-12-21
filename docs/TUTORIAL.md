@@ -278,14 +278,16 @@ al successivo. L'app non la cancella mai.
 3. Apri l'episodio 3, avvia il player, premi **+ Coda**.
 4. Metti giù il telefono: la TV va avanti da sola 1 → 2 → 3.
 
-### Sui siti di anime con player VixCloud può fare da sola (se la accendi)
+### Sui siti di anime che conosce può fare da sola (se la accendi)
 
-Sul sito di anime che conosce (player VixCloud) l'app può mettere in coda da sola gli episodi successivi, così non devi premere **+ Coda** per ognuno.
+Sui siti di anime che conosce (quello con player VixCloud e quelli con pagine `/<serie>-ep-<numero>/`) l'app può mettere in coda da sola gli episodi successivi, così non devi premere **+ Coda** per ognuno.
 **Di default è spenta.** Per accenderla: **⋮ → Impostazioni →** la voce degli **episodi successivi** e scegli quanti episodi accodare (massimo 3).
 Per una serie sola si cambia dal suo pannello in *Continua a guardare* → **Episodi successivi**.
 
 Da quel momento, dopo **Manda a Kodi** (o **+ Coda**) l'app accoda gli episodi dopo e scrive
 *"In coda anche: episodio …"*. Se il sito cambia e l'app non ci riesce, te lo dice: in quel caso usa **+ Coda** a mano.
+Sui siti con pagine `-ep-<numero>` l'app apre gli episodi dopo uno alla volta, senza mostrarli: ci vuole qualche secondo
+per ognuno, e si ferma da sola al primo che non è ancora uscito.
 
 ### Quando l'app non mette in coda (e perché)
 
@@ -347,7 +349,7 @@ una fila che scorre di lato, con una scheda per ogni serie, la più recente a si
   - **Episodi su MyAnimeList**: se il sito divide una stagione in *part 1* e *part 2* che su MyAnimeList è una sola,
     qui scrivi che "l'episodio 1 del sito è il 13". Quando il titolo dice *part 2* l'app lo propone da sola.
   - **Riprendi**: dal punto esatto o qualche secondo prima (5, 10, 15, 30), per ritrovare il filo.
-  - **Episodi successivi** (solo sul sito di anime con player VixCloud): quanti accodarne da soli per questa serie, o
+  - **Episodi successivi** (sui siti di anime che l'app conosce): quanti accodarne da soli per questa serie, o
     come nelle Impostazioni.
   - **Episodi nuovi** (sui siti di anime che l'app conosce): *Avvisami*, *Non avvisarmi* o *Come nelle Impostazioni*.
 - **Episodio nuovo**: sui siti di anime che l'app conosce, una volta al giorno (solo col Wi-Fi) l'app guarda se è
