@@ -85,7 +85,11 @@ class StreamsTest {
     @Test
     fun audioAParteMasterRidottaDalTelefono() = withRelay { streams ->
         FakeSite().use { site ->
-            val file = streams.kodiFile("${site.base}/master-audio.m3u8", headers, viaPhone = true)
+            var report = ""
+            val file = streams.kodiFile("${site.base}/master-audio.m3u8", headers, viaPhone = true, onSegments = { report = it() })
+            // Nel diario com'è fatto il primo pezzo di video e audio, senza indirizzi completi
+            assertTrue(report, "Video · 127.0.0.1" in report && "Audio · 127.0.0.1" in report && "AES-128" in report)
+            assertTrue(report, "token" !in report)
             assertTrue(file, file.startsWith("http://127.0.0.1:"))
             val master = FakeKodi.fetch(file.substringBefore('|'))
             assertEquals(1, master.lines().count { it.startsWith("#EXT-X-STREAM-INF:") })

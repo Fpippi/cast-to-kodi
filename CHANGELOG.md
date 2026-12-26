@@ -7,6 +7,13 @@ elenco diventa la descrizione della release. Prima della PR `develop` → `main`
 - **Y** (1.0.0 → 1.1.0) per le funzioni nuove;
 - **Z** (1.0.0 → 1.0.1) per le correzioni.
 
+## 2.7.4
+
+- **Video con l'audio a parte, più indizi**: quando manda a Kodi uno di questi video, l'app scrive nel diario degli
+  errori com'è fatto il primo pezzo del video e dell'audio (tipo, dimensione, primi byte), senza indirizzi completi.
+  Serve a capire perché Kodi non riconosce i pezzi audio di alcuni siti.
+- Video e audio passati dal telefono non possono più finire sullo stesso file.
+
 ## 2.7.3
 
 - **Video con l'audio in una traccia a parte**: prima Kodi riceveva la playlist con tutte le qualità e tutte le
