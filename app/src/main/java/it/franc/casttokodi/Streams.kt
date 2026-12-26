@@ -90,6 +90,12 @@ class Streams(private val relay: Relay, private val localIp: () -> String?) {
     // La copia di una playlist presa per il WebView (corpo e indirizzo finale), null se non c'è
     fun copy(url: String): Pair<ByteArray, String>? = synchronized(captured) { captured[url] }
 
+    // L'indirizzo dell'ultima playlist presa dopo `since` (ms) che soddisfa accept, null se nessuna. Per il rinnovo del
+    // link dal WebView dell'app ricaricato (#65)
+    fun newestSince(since: Long, accept: (String, ByteArray) -> Boolean): String? = synchronized(captured) {
+        captured.keys.reversed().firstOrNull { url -> (capturedAt[url] ?: 0) > since && accept(url, captured.getValue(url).first) }
+    }
+
     // Link che scade dopo pochi minuti (#65, LiveLink): playlist dal telefono con i pezzi che passano dal Relay, che
     // rimanda Kodi all'ultima playlist. Il LiveLink (da rinnovare con keepAlive) e il file da dare a Kodi; null se non va
     fun liveLink(url: String, headers: List<Pair<String, String>>): Pair<LiveLink, String>? = try {

@@ -34,6 +34,7 @@ const MASTER_PLAYLIST_JS = script('sites/VixCloud.kt', 'MASTER_PLAYLIST_JS')
 const PAGE_IMAGE_JS = script('Watching.kt', 'PAGE_IMAGE_JS')
 const PAGE_PROBE_JS = script('SiteCheck.kt', 'PAGE_PROBE_JS')
 const PLAYER_START_JS = script('LiveLink.kt', 'PLAYER_START_JS')
+const LIVE_PROBE_JS = script('LiveLink.kt', 'LIVE_PROBE_JS')
 
 // --- Il sito finto ---
 
@@ -391,3 +392,12 @@ test('player: preme il tasto play o avvia il video', async () => {
   assert.equal(await run('/player-video', PLAYER_START_JS), 'video')
   assert.equal(await run('/senza-immagine', PLAYER_START_JS), 'none')
 })
+
+test('rinnovo: com\'è la pagina del player, solo conteggi', async () => {
+  const probe = JSON.parse(await run('/player-video', LIVE_PROBE_JS))
+  assert.equal(probe.videos, 1)
+  assert.equal(probe.top, true)
+  assert.equal(probe.state, 'complete')
+  assert.equal(typeof probe.title, 'string')
+})
+

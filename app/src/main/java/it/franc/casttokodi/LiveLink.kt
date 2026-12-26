@@ -183,3 +183,50 @@ const val PLAYER_START_JS = """(function () {
   }
   return done;
 })()"""
+
+// Le strade per avere una playlist nuova, nell'ordine in cui si provano (prova.8: l'iframe del player aperto da solo
+// in un WebView staccato dalla finestra non costruiva il player, "play: none"):
+// "iframe" = la pagina del player come pagina principale, Referer la pagina del sito;
+// "cornice" = una pagina finta con l'origine del sito che contiene il player in un iframe, come sul sito;
+// "pagina" = la pagina intera del film;
+// "ricarica" = ricarica il WebView dell'app, se è ancora sulla pagina del film.
+// Le prime tre in un WebView attaccato alla finestra (dietro al resto) e con una misura vera.
+val LIVE_WAYS = listOf("iframe", "cornice", "pagina", "ricarica")
+
+// La strada che ha funzionato l'ultima volta per prima, poi le altre
+fun liveWays(last: String?): List<String> = listOfNotNull(last?.takeIf { it in LIVE_WAYS }) + LIVE_WAYS.filter { it != last }
+
+// La pagina "cornice": il player in un iframe a tutta pagina, da caricare con l'indirizzo del sito come base
+fun framePage(embed: String): String {
+    val src = embed.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;")
+    return "<!doctype html><html><head><meta name=\"viewport\" content=\"width=device-width\"></head>" +
+        "<body style=\"margin:0;background:#000\"><iframe src=\"$src\" style=\"border:0;width:100vw;height:100vh\" " +
+        "allow=\"autoplay; fullscreen; encrypted-media\" allowfullscreen></iframe></body></html>"
+}
+
+// Indirizzo senza query né frammento, per il diario (i token stanno lì)
+fun withoutQuery(url: String?): String = try {
+    url?.let { URI(it) }?.let { "${it.host.orEmpty()}${it.path.orEmpty()}" }.orEmpty().ifEmpty { "-" }
+} catch (e: Exception) { "-" }
+
+// Parole utili trovate nell'HTML della pagina del player scaricata dal telefono, senza copiarne il testo: dicono se il
+// link della playlist è già nella pagina o se la pagina controlla di stare dentro un iframe
+fun embedWords(html: String): List<String> {
+    val text = html.lowercase()
+    return listOf("m3u8", "master", "playlist", "jwplayer", "video.js", "hls", "window.top", "self !== top", "parent",
+        "ancestororigins", "document.referrer", "captcha", "cloudflare", "challenge", "token", "expires")
+        .filter { it in text }
+}
+
+// Nel WebView che cerca la playlist nuova: com'è la pagina, per il diario (solo conteggi e titolo)
+const val LIVE_PROBE_JS = """(function () {
+  return JSON.stringify({
+    state: document.readyState,
+    title: (document.title || '').slice(0, 60),
+    iframes: document.querySelectorAll('iframe').length,
+    videos: document.querySelectorAll('video').length,
+    scripts: document.scripts.length,
+    text: document.body ? document.body.innerText.length : 0,
+    top: window.top === window
+  });
+})()"""

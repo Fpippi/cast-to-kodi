@@ -113,4 +113,26 @@ class LiveLinkTest {
         assertEquals("https://v.vidxgo.co/e/zzz", playerPage("https://v.vidxgo.co/e/zzz", frames, page))
         assertEquals(page, playerPage("https://altro.example/", frames, page))
     }
+
+    @Test
+    fun stradePerIlRinnovo() {
+        assertEquals(LIVE_WAYS, liveWays(null))
+        assertEquals(listOf("pagina", "iframe", "cornice", "ricarica"), liveWays("pagina"))
+        assertEquals(LIVE_WAYS, liveWays("sconosciuta"))
+    }
+
+    @Test
+    fun corniceConIlPlayer() {
+        val html = framePage("https://v.vidxgo.co/e/1?a=1&b=\"x\"")
+        assertTrue(html, "src=\"https://v.vidxgo.co/e/1?a=1&amp;b=&quot;x&quot;\"" in html)
+        assertTrue("autoplay" in html)
+    }
+
+    @Test
+    fun diarioSenzaToken() {
+        assertEquals("v.vidxgo.co/e/1", withoutQuery("https://v.vidxgo.co/e/1?token=segreto#x"))
+        assertEquals("-", withoutQuery(null))
+        assertEquals(listOf("m3u8", "jwplayer", "window.top", "token"),
+            embedWords("<script src=jwplayer.js></script><script>if (window.top) load('a.m3u8?token=1')</script>"))
+    }
 }
