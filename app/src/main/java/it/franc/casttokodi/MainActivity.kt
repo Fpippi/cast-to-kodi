@@ -840,6 +840,7 @@ class MainActivity : Activity() {
 
             // Chiamato su un thread di background per ogni risorsa, anche dentro gli iframe e per le XHR dei player
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                watchPlayerRequest(request)
                 if (isVideoPath(request.url.path)) {
                     val referer = request.requestHeaders["Referer"] ?: pageUrl
                     val video = request.url.toString()
@@ -1447,6 +1448,34 @@ class MainActivity : Activity() {
     // suoi header e cookie, e se ne tiene una copia per l'invio a Kodi. null (il WebView fa da sé) se qualcosa va storto
     // o se il sito risponde con un errore.
     private val segmentsLogged: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
+
+    // #65: il link dei pezzi scade dopo ~3 minuti, ma il player sul telefono va avanti. Per capire come (playlist
+    // riletta? segnale periodico?) si registra la forma delle richieste della pagina dal primo video per 6 minuti,
+    // senza valori (requestShape), e la si scrive nel diario a tappe, così serve anche un diario mandato presto.
+    @Volatile private var playerRequests: PlayerRequests? = null
+    @Volatile private var playerRequestsDone = false
+
+    private fun watchPlayerRequest(request: WebResourceRequest) {
+        if (playerRequestsDone) return
+        val url = request.url.toString()
+        val now = System.currentTimeMillis()
+        val watch = playerRequests ?: run {
+            if (!isVideoPath(request.url.path)) return
+            synchronized(this) {
+                playerRequests ?: PlayerRequests(now).also { started ->
+                    playerRequests = started
+                    for (minutes in PLAYER_REQUEST_STAGES) web.postDelayed({
+                        val last = minutes == PLAYER_REQUEST_STAGES.last()
+                        if (last) playerRequestsDone = true
+                        Thread {
+                            ErrorLog.record(tr("Richieste del player (primi $minutes min)", "Player requests (first $minutes min)"), started.report())
+                        }.start()
+                    }, minutes * 60_000L + 1_000L)
+                }
+            }
+        }
+        watch.add(request.method, url, now)
+    }
     private val refusalLogged: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
 
     private fun capturePlaylist(request: WebResourceRequest): WebResourceResponse? = try {

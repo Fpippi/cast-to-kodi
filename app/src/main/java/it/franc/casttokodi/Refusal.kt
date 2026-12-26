@@ -160,6 +160,9 @@ fun requestShape(method: String, url: String): String {
 
 // Le richieste di un player per window millisecondi da start: per ogni forma quante volte, la prima e l'ultima (secondi
 // dall'inizio) e, se si ripete, ogni quanto. In ordine di prima comparsa.
+// Minuti dopo il primo video in cui il diario riceve le richieste del player viste fin lì
+val PLAYER_REQUEST_STAGES = listOf(2, 4, 6)
+
 class PlayerRequests(private val start: Long, val window: Long = 6 * 60_000L) {
     private class Seen(val first: Long) { var last = first; var count = 1 }
     private val seen = LinkedHashMap<String, Seen>()
