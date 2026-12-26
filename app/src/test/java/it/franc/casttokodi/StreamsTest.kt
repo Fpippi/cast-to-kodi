@@ -90,6 +90,7 @@ class StreamsTest {
             // Nel diario com'è fatto il primo pezzo di video e audio, senza indirizzi completi
             assertTrue(report, "Video · 127.0.0.1" in report && "Audio · 127.0.0.1" in report && "AES-128" in report)
             assertTrue(report, "token" !in report)
+            assertTrue(report, "solo User-Agent: HTTP 200" in report && "Cookie per il CDN: no" in report)
             assertTrue(file, file.startsWith("http://127.0.0.1:"))
             val master = FakeKodi.fetch(file.substringBefore('|'))
             assertEquals(1, master.lines().count { it.startsWith("#EXT-X-STREAM-INF:") })
