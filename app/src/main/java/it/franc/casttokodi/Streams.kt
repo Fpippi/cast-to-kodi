@@ -3,6 +3,7 @@ package it.franc.casttokodi
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.atomic.AtomicLong
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -71,13 +72,19 @@ class Streams(private val relay: Relay, private val localIp: () -> String?) {
         return "$stream|$suffix"
     }
 
+    // Nomi dei file sul Relay: diversi a ogni avvio dell'app (un vecchio elemento nella coda di Kodi non riceve il
+    // video di un altro) e a ogni chiamata. Con l'ora sola, video e audio letti dalla copia nello stesso millisecondo
+    // finivano sullo stesso v<id>.m3u8 (2.7.3) e Kodi riceveva l'audio al posto del video.
+    private val ids = AtomicLong(System.currentTimeMillis())
+    private fun nextId() = ids.incrementAndGet()
+
     // Video e audio passati dal telefono come in relayed, più la master ridotta. null se una delle due non si legge
     private fun withAudio(variant: AudioVariant, headers: List<Pair<String, String>>): String? = try {
         val video = relayed(variant.video, headers)?.first
         val audio = video?.let { relayed(variant.audio, headers)?.first }
         val ip = localIp()
         if (video == null || audio == null || ip == null) null else {
-            val path = "a${System.currentTimeMillis()}.m3u8"
+            val path = "a${nextId()}.m3u8"
             relay.put(path, variant.master(video, audio).toByteArray(), "application/vnd.apple.mpegurl")
             "http://$ip:${relay.port()}/$path"
         }
@@ -107,7 +114,7 @@ class Streams(private val relay: Relay, private val localIp: () -> String?) {
     private fun withSubtitles(playlist: String, seconds: Double, bandwidth: Long, tracks: List<SubtitleTrack>): String? = try {
         val ip = localIp() ?: throw IOException(tr("niente Wi-Fi", "no Wi-Fi"))
         val base = "http://$ip:${relay.port()}"
-        val id = System.currentTimeMillis()
+        val id = nextId()
         val entries = tracks.mapIndexed { i, track ->
             relay.put("s$id-$i.vtt", track.vtt.toByteArray(), "text/vtt; charset=utf-8")
             relay.put("s$id-$i.m3u8", subtitlePlaylist("$base/s$id-$i.vtt", seconds).toByteArray(), "application/vnd.apple.mpegurl")
@@ -186,7 +193,7 @@ class Streams(private val relay: Relay, private val localIp: () -> String?) {
         if (ip == null) null else {
             val base = "http://$ip:${relay.port()}"
             // Diverso a ogni avvio dell'app: un vecchio elemento nella coda di Kodi non riceve il video di un altro
-            val id = System.currentTimeMillis()
+            val id = nextId()
             val keys = HashMap<String, String>()
             val (body, finalUrl) = download(url, headers)
             val media = String(body)
