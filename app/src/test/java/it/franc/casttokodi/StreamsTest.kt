@@ -95,7 +95,7 @@ class StreamsTest {
             assertTrue(audio, audio.startsWith("http://127.0.0.1:"))
             assertTrue(FakeKodi.fetch(audio).contains("${site.base}/audio/ita/0000.ts"))
             val video = master.lines().last { it.isNotBlank() }
-            assertTrue(video, video.startsWith("http://127.0.0.1:"))
+            assertTrue(video, video.startsWith("http://127.0.0.1:") && video != audio)
             val playlist = FakeKodi.fetch(video)
             assertTrue(playlist, "${site.base}/1080p/0000.ts" in playlist)
             val key = Regex("URI=\"([^\"]+)\"").find(playlist)!!.groupValues[1]
