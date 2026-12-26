@@ -23,6 +23,18 @@ class KodisTest {
     }
 
     @Test
+    fun dispositivoSalvatoESeguito() {
+        val tv = salotto.copy(device = "androidtv")
+        assertEquals("androidtv", kodisFromJson(kodisToJson(listOf(tv)))[0].device)
+        assertNull(kodisFromJson(kodisToJson(listOf(salotto)))[0].device)
+        // L'attivo cambia dispositivo: la sua voce lo segue; senza valore resta quello di prima
+        val (list, _) = syncActive(listOf(salotto), "a", SavedKodi("", "", salotto.host, device = "other"), "n")
+        assertEquals("other", list[0].device)
+        val (same, _) = syncActive(listOf(tv), "a", active(salotto.host), "n")
+        assertEquals("androidtv", same[0].device)
+    }
+
+    @Test
     fun nomeDaMostrare() {
         assertEquals("Salotto", kodiTitle(salotto))
         assertEquals("Kodi (Box)", kodiTitle(camera))
