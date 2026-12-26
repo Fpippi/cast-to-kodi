@@ -58,6 +58,8 @@ class NewEpisodesTest {
     fun elencoDegliEpisodiDalPlayer() {
         assertEquals(listOf(5 to "56785", 6 to "56786"), playerEpisodes(page))
         assertNull(playerEpisodes("<html>Just a moment...</html>"))
+        // Player con un altro nome ma gli stessi attributi
+        assertEquals(listOf(5 to "56785", 6 to "56786"), playerEpisodes(page.replace("video-player", "anime-player")))
         assertEquals("<a & 'b'>", htmlUnescape("&lt;a &amp; &#39;b&#x27;&gt;"))
     }
 

@@ -28,24 +28,66 @@ fun isAnimeUnityEpisode(host: String?, path: String?): Boolean =
 // Eseguito nella pagina dell'episodio AnimeUnity: rilegge la pagina (stessi cookie, niente Cloudflare), prende
 // l'elenco degli episodi dall'elemento <video-player> e, per ognuno dei COUNT successivi, l'embed_url del suo player.
 const val NEXT_EPISODES_JS = """(function (n) {
-  function player(url) {
+  // Il player: <video-player>, o (2026-12-26: nel diario di Pippo la pagina non lo aveva più) un elemento qualunque
+  // con gli stessi attributi, nella pagina riletta o in quella aperta
+  function find(doc) {
+    return doc.querySelector('video-player') || doc.querySelector('[embed_url][episodes]') ||
+      doc.querySelector('[episodes][anime]') || doc.querySelector('[embed_url]');
+  }
+  function get(url) {
     var x = new XMLHttpRequest();
     x.open('GET', url, false);
     x.send();
+    return x;
+  }
+  function json(url) {
+    try { var x = get(url); return x.status == 200 ? JSON.parse(x.responseText) : null; } catch (e) { return null; }
+  }
+  // Senza player: gli episodi dalle API del sito (/info_api/<serie>/, a blocchi di 120) e il player di un episodio da
+  // /embed-url/<id>. Ipotesi presa dagli scraper open source, non verificata sul sito vero
+  function apiEpisodes(anime, want) {
+    var info = json('/info_api/' + anime + '/');
+    var total = info && info.episodes_count;
+    if (!total) return null;
+    var all = [];
+    for (var start = 1; start <= total && start <= 1200; start += 120) {
+      var part = json('/info_api/' + anime + '/1?start_range=' + start + '&end_range=' + Math.min(start + 119, total));
+      if (!part || !part.episodes) break;
+      all = all.concat(part.episodes);
+      if (want && all.some(function (e, k) { return String(e.id) == want && k + 1 < all.length; })) break;
+    }
+    return { count: total, episodes: all };
+  }
+  function apiEmbed(id) {
+    try {
+      var x = get('/embed-url/' + id);
+      var u = x.status == 200 ? x.responseText.trim() : '';
+      return /^https?:\/\//.test(u) ? u : null;
+    } catch (e) { return null; }
+  }
+  function player(url) {
+    var x = get(url);
     if (x.status != 200) return null;
-    return new DOMParser().parseFromString(x.responseText, 'text/html').querySelector('video-player');
+    return find(new DOMParser().parseFromString(x.responseText, 'text/html'));
   }
   try {
-    var p = player(location.href);
-    if (!p) return JSON.stringify({ error: 'player' });
-    var episodes = JSON.parse(p.getAttribute('episodes') || '[]');
     var id = location.pathname.replace(/\/$/, '').split('/').pop();
+    var p = player(location.href) || find(document);
+    var episodes;
+    if (p) episodes = JSON.parse(p.getAttribute('episodes') || '[]');
+    else {
+      var m = location.pathname.match(/\/anime\/(\d+)-/);
+      var list = m ? apiEpisodes(m[1], id) : null;
+      if (!list) return JSON.stringify({ error: 'player' });
+      episodes = list.episodes;
+    }
     var i = episodes.findIndex(function (e) { return String(e.id) == id; });
     if (i < 0) return JSON.stringify({ error: 'episode' });
     var base = location.pathname.replace(/\/$/, '').replace(/\/[^\/]*$/, '');
     var next = episodes.slice(i + 1, i + 1 + n).map(function (e) {
       var q = player(location.origin + base + '/' + e.id);
-      return { id: String(e.id), number: String(e.number), embed: q ? q.getAttribute('embed_url') : null };
+      var embed = q ? q.getAttribute('embed_url') : null;
+      return { id: String(e.id), number: String(e.number), embed: embed || apiEmbed(e.id) };
     });
     return JSON.stringify({ next: next });
   } catch (e) {
@@ -84,13 +126,75 @@ const val EPISODE_INFO_JS = """(function () {
     var m = new DOMParser().parseFromString(html, 'text/html').querySelector('meta[property="og:image"]');
     return m ? m.content : '';
   }
-  try {
+  // Il player: <video-player>, o (2026-12-26: nel diario di Pippo la pagina non lo aveva più) un elemento qualunque
+  // con gli stessi attributi, nella pagina riletta o in quella aperta
+  function find(doc) {
+    return doc.querySelector('video-player') || doc.querySelector('[embed_url][episodes]') ||
+      doc.querySelector('[episodes][anime]') || doc.querySelector('[embed_url]');
+  }
+  function get(url) {
     var x = new XMLHttpRequest();
-    x.open('GET', location.href, false);
+    x.open('GET', url, false);
     x.send();
+    return x;
+  }
+  function json(url) {
+    try { var x = get(url); return x.status == 200 ? JSON.parse(x.responseText) : null; } catch (e) { return null; }
+  }
+  // Senza player: gli episodi dalle API del sito (/info_api/<serie>/, a blocchi di 120) e il player di un episodio da
+  // /embed-url/<id>. Ipotesi presa dagli scraper open source, non verificata sul sito vero
+  function apiEpisodes(anime, want) {
+    var info = json('/info_api/' + anime + '/');
+    var total = info && info.episodes_count;
+    if (!total) return null;
+    var all = [];
+    for (var start = 1; start <= total && start <= 1200; start += 120) {
+      var part = json('/info_api/' + anime + '/1?start_range=' + start + '&end_range=' + Math.min(start + 119, total));
+      if (!part || !part.episodes) break;
+      all = all.concat(part.episodes);
+      if (want && all.some(function (e, k) { return String(e.id) == want && k + 1 < all.length; })) break;
+    }
+    return { count: total, episodes: all };
+  }
+  function apiEmbed(id) {
+    try {
+      var x = get('/embed-url/' + id);
+      var u = x.status == 200 ? x.responseText.trim() : '';
+      return /^https?:\/\//.test(u) ? u : null;
+    } catch (e) { return null; }
+  }
+  // Nessun player nella pagina: quello che si può avere lo stesso, se no l'errore di prima
+  function withoutPlayer(html) {
+    var m = location.pathname.match(/\/anime\/(\d+)-[^\/]*(?:\/(\d+))?/);
+    if (!m || !m[2]) return JSON.stringify({ error: 'player' });
+    var list = apiEpisodes(m[1], m[2]);
+    var frame = document.querySelector('iframe[src*="/embed/"]');
+    var embed = apiEmbed(m[2]) || (frame ? frame.src : '');
+    if (!embed) return JSON.stringify({ error: 'player' });
+    var episodes = list ? list.episodes : [];
+    var i = episodes.findIndex(function (e) { return String(e.id) == m[2]; });
+    var next = i >= 0 && i + 1 < episodes.length ? episodes[i + 1] : null;
+    var t = document.title || '';
+    var n = t.match(/\b(?:episodio|episode|ep\.?)\s*(\d+)/i);
+    return JSON.stringify({
+      title: t.replace(/\s+(?:episodio|episode|ep\.?)\s*\d+[\s\S]*$/i, '').replace(/\s+streaming[\s\S]*$/i, '').trim(),
+      id: m[2],
+      number: i >= 0 ? String(episodes[i].number) : (n ? n[1] : ''),
+      count: list ? list.count : 0,
+      next: next ? { id: String(next.id), number: String(next.number) } : null,
+      embed: embed,
+      image: pageImage(html),
+      mal: '',
+      anilist: '',
+      first: episodes.length ? String(episodes[0].number) : '',
+      via: 'api'
+    });
+  }
+  try {
+    var x = get(location.href);
     if (x.status != 200) return JSON.stringify({ error: 'http' });
-    var p = new DOMParser().parseFromString(x.responseText, 'text/html').querySelector('video-player');
-    if (!p) return JSON.stringify({ error: 'player' });
+    var p = find(new DOMParser().parseFromString(x.responseText, 'text/html')) || find(document);
+    if (!p) return withoutPlayer(x.responseText);
     var episodes = JSON.parse(p.getAttribute('episodes') || '[]');
     var anime = {};
     try { anime = JSON.parse(p.getAttribute('anime') || '{}'); } catch (e) {}
