@@ -121,7 +121,32 @@ class StreamsTest {
         FakeSite(oneShot = true).use { site ->
             val master = "${site.base}/master.m3u8"
             URL(master).readBytes()
-            assertEquals(master, queueKey(streams.kodiFile(master, headers, viaPhone = true)))
+            var reason: String? = null
+            assertEquals(master, queueKey(streams.kodiFile(master, headers, viaPhone = true, onUnreadable = { reason = it })))
+            // Lo si dice, invece di mandarlo in silenzio
+            assertEquals("HTTP 403", reason)
+        }
+    }
+
+    // 2026-12-26: il sito rifiuta la playlist all'app e la dà solo al WebView. Il motivo detto è il primo rifiuto
+    @Test
+    fun playlistRifiutataAllAppSiDiceIlPerche() = withRelay { streams ->
+        FakeSite(oneShot = true).use { site ->
+            val master = "${site.base}/master.m3u8"
+            URL(master).readBytes()
+            streams.refused(master, "HTTP 401")
+            var reason: String? = null
+            streams.kodiFile(master, headers, viaPhone = true, onUnreadable = { reason = it })
+            assertEquals("HTTP 401", reason)
+        }
+    }
+
+    @Test
+    fun playlistLettaNessunAvviso() = withRelay { streams ->
+        FakeSite().use { site ->
+            var reason: String? = null
+            streams.kodiFile("${site.base}/master.m3u8", headers, viaPhone = true, onUnreadable = { reason = it })
+            assertEquals(null, reason)
         }
     }
 

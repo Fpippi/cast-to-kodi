@@ -36,6 +36,11 @@ class WatchingTest {
         assertEquals(1, page.number)
         assertEquals("/chainsaw-man-ita-ep-1/", page.path)
         assertTrue(sendsWithoutPage("animesaturn.ro", "/chainsaw-man-ita-ep-2/"))
+        // #183: anche da qui si accodano da soli gli episodi successivi, non dalla scheda della serie
+        assertTrue(autoQueuesNext("animesaturn.ro", "/chainsaw-man-ita-ep-2/"))
+        assertTrue(autoQueuesNext("www.animeunity.so", "/anime/1234-jojo/56789"))
+        assertFalse(autoQueuesNext("animesaturn.ro", "/anime/chainsaw-man-ita/"))
+        assertFalse(autoQueuesNext("www.example.com", "/serie-ep-2/"))
     }
 
     @Test

@@ -15,12 +15,13 @@ class AppShortcut(val kind: ShortcutKind, val short: String, val long: String, v
     val id: String get() = kind.name.lowercase()
 }
 
-fun appShortcuts(kodiChosen: Boolean, shows: List<Show>): List<AppShortcut> {
+// canWake: Accendi la TV solo se Kodi è su una Fire TV o un'Android TV (usesAdb in Device.kt)
+fun appShortcuts(kodiChosen: Boolean, shows: List<Show>, canWake: Boolean = true): List<AppShortcut> {
     // Senza Kodi scelto le scorciatoie non avrebbero niente da comandare: l'app si apre con il tocco normale
     if (!kodiChosen) return emptyList()
     val show = shows.firstOrNull { it.upNext != null }
     return listOfNotNull(
-        AppShortcut(ShortcutKind.WAKE, tr("Accendi TV", "TV on"), tr("Accendi la TV", "Turn on the TV")),
+        if (canWake) AppShortcut(ShortcutKind.WAKE, tr("Accendi TV", "TV on"), tr("Accendi la TV", "Turn on the TV")) else null,
         AppShortcut(ShortcutKind.REMOTE, tr("Telecomando", "Remote"), tr("Telecomando", "Remote")),
         show?.let {
             AppShortcut(ShortcutKind.RESUME, tr("Riprendi", "Resume"), tr("Riprendi ${it.title}", "Resume ${it.title}").take(25), it.key)

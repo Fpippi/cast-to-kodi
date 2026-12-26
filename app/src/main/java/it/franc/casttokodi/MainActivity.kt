@@ -14,6 +14,7 @@ import android.content.pm.ShortcutManager
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -103,6 +104,9 @@ import java.security.spec.X509EncodedKeySpec
 import java.time.LocalDate
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -117,6 +121,7 @@ import it.franc.casttokodi.sites.isAnimeUnityEpisode
 import it.franc.casttokodi.sites.SATURN_STREAM_JS
 import it.franc.casttokodi.sites.animeSaturnEpisodePath
 import it.franc.casttokodi.sites.animeSaturnNext
+import it.franc.casttokodi.sites.animeSaturnNextPaths
 import it.franc.casttokodi.sites.isAnimeSaturn
 import it.franc.casttokodi.sites.isAnimeSaturnEpisode
 import it.franc.casttokodi.sites.animeUnitySeries
@@ -152,6 +157,8 @@ private const val POPUP_SINK_MS = 10_000L
 // Inizio del nome dei file delle copertine prese dal sito, che valgono più dei fotogrammi del video
 // "copertina-" dalla 2.2.4: le copertine "cover-" della 2.2.3 erano salvate troppo piccole e così si riscaricano
 private const val COVER_PREFIX = "copertina-"
+// Copertina presa da MyAnimeList (2026-11-09) quando il sito non la dà: quella del sito, se poi arriva, la sostituisce
+private const val MAL_COVER_PREFIX = "mal-"
 
 // Scelta del file per Salva un backup e Ripristina (onActivityResult)
 private const val REQUEST_BACKUP = 41
@@ -160,22 +167,26 @@ private const val REQUEST_RESTORE = 42
 // Nome della chiave ADB del telefono, salvato dalla Fire TV con la chiave
 private const val ADB_KEY_NAME = "Couch Cast"
 
-private val NO_ADB_HELP get() = tr(
-    """Controlla che:
+// Cosa controllare quando ⏻ non trova la TV: il primo punto cambia tra Fire TV e Android TV (Device.kt)
+private fun noAdbHelp(kind: DeviceKind): String {
+    val tv = deviceShort(kind)
+    return tr(
+        """Controlla che:
 
-1. sulla Fire TV sia attivo Impostazioni → La mia Fire TV → Opzioni sviluppatore → Debug ADB;
-2. telefono e Fire TV siano sullo stesso Wi-Fi;
-3. Kodi non serve: l'app cerca da sola la Fire TV in rete sulla porta 5555.
+1. ${adbSwitchHelp(kind)};
+2. telefono e $tv siano sullo stesso Wi-Fi;
+3. Kodi non serve: l'app cerca da sola la $tv in rete sulla porta 5555.
 
-Se la Fire TV è in sonno profondo il suo Wi-Fi è spento: accendila con Alexa o con il telecomando.""",
-    """Check that:
+Se la $tv è in sonno profondo il suo Wi-Fi è spento: accendila con il telecomando.""",
+        """Check that:
 
-1. on the Fire TV, Settings → My Fire TV → Developer options → ADB debugging is on;
-2. phone and Fire TV are on the same Wi-Fi;
-3. Kodi isn't needed: the app finds the Fire TV on the network by itself, on port 5555.
+1. ${adbSwitchHelp(kind)};
+2. phone and $tv are on the same Wi-Fi;
+3. Kodi isn't needed: the app finds the $tv on the network by itself, on port 5555.
 
-If the Fire TV is in deep sleep its Wi-Fi is off: wake it with Alexa or the remote."""
-)
+If the $tv is in deep sleep its Wi-Fi is off: wake it with the remote."""
+    )
+}
 
 // Le ultime righe utili del log di Kodi sulla Fire TV, lette via ADB: senza add-on da installare.
 // Con il debug di Kodi attivo il log è pieno di rumore: si tengono errori e righe su apertura e riproduzione.
@@ -393,13 +404,16 @@ class MainActivity : Activity() {
         migrateAutoNext()
         cleanFrames()
         publishShortcuts()
+        NewEpisodeJob.schedule(this)
         autoBackup()
         showHome()
-        if (prefs.getString("host", "").isNullOrBlank()) askKodiAddress()
+        // Primo avvio: prima su cosa gira Kodi (Fire TV o altro), poi dov'è
+        if (prefs.getString("host", "").isNullOrBlank()) chooseDevice(first = true) { askKodiAddress(device = it) }
         openShared(intent)
         openRemote(intent)
         openFromWidget(intent)
         checkUpdate()
+        offerCrashReport()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -420,7 +434,7 @@ class MainActivity : Activity() {
     // Tocchi sul widget della Home (KodiWidget): riprendere una serie, accendere la TV, la pagina iniziale
     private fun openFromWidget(intent: Intent?) {
         val action = intent?.action ?: return
-        if (action !in listOf(ACTION_WIDGET_RESUME, ACTION_WIDGET_WAKE, ACTION_WIDGET_HOME, ACTION_OPEN_QUEUE, ACTION_WIDGET_NEXT)) return
+        if (action !in listOf(ACTION_WIDGET_RESUME, ACTION_WIDGET_WAKE, ACTION_WIDGET_HOME, ACTION_OPEN_QUEUE, ACTION_WIDGET_NEXT, ACTION_NEW_EPISODE)) return
         intent.action = null
         when (action) {
             ACTION_WIDGET_HOME -> showHome()
@@ -432,6 +446,70 @@ class MainActivity : Activity() {
                 runOnUiThread { nextEpisode(file) }
             }
             ACTION_WIDGET_RESUME -> resumeFromWidget(intent.getStringExtra(EXTRA_SHOW), intent.getBooleanExtra(EXTRA_AFTER, false))
+            ACTION_NEW_EPISODE -> openNewEpisode(intent.getStringExtra(EXTRA_SHOW), intent.getIntExtra(EXTRA_NUMBER, 0),
+                intent.getStringExtra(EXTRA_PATH), intent.getBooleanExtra(EXTRA_SEND, false))
+        }
+    }
+
+    // Notifica "È uscito l'episodio N" (NewEpisodeJob): Manda a Kodi come "Riprendi su Kodi", Apri sul sito qui.
+    // L'episodio diventa quello dopo della serie, così la scheda e il widget lo conoscono
+    private fun openNewEpisode(key: String?, number: Int, path: String?, send: Boolean) {
+        key?.let { NewEpisodeJob.cancelNotification(this, it) }
+        val show = loadShows().firstOrNull { it.key == key } ?: return showHome()
+        if (path.isNullOrBlank() || number <= 0) return showPanel(show.key)
+        val target = show.episodes.firstOrNull { it.season == null && it.number == number } ?: Episode(null, number, path)
+        if (show.next?.number?.let { it < number } != false) updateShows { withDetails(it, show.key, next = target) }
+        val hosts = siteHosts()
+        if (send && sendsWithoutPage(hosts[show.site] ?: show.host, target.path) && !prefs.getString("host", "").isNullOrBlank()) resumeOnKodi(show, target)
+        else open(episodeUrl(show, target, hosts))
+    }
+
+    // Permesso delle notifiche per gli episodi nuovi. Da solo una volta (asked = false): quando c'è la prima serie che
+    // l'app sa controllare. Dalle Impostazioni (asked = true) anche dopo un no, aprendo le impostazioni di Android
+    private fun askNotifications(asked: Boolean) {
+        if (NewEpisodeJob.allowed(this)) return
+        val before = prefs.getBoolean("notifyAsked", false)
+        if (!asked && (before || !NewEpisodeJob.generalOn(this))) return
+        if (!asked) {
+            val hosts = siteHosts()
+            if (loadShows().none { episodeSource(hosts[it.site] ?: it.host, it.current.path) != null && newEpisodesOn(it, true) }) return
+        }
+        prefs.edit().putBoolean("notifyAsked", true).apply()
+        val granted = checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!granted && (!before || shouldShowRequestPermissionRationale(android.Manifest.permission.POST_NOTIFICATIONS))) {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 175)
+        } else {
+            startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+        }
+    }
+
+    private fun toggleNewEpisodes() {
+        val on = NewEpisodeJob.generalOn(this)
+        if (on && !NewEpisodeJob.allowed(this)) return askNotifications(asked = true)
+        prefs.edit().putBoolean("newEpisodes", !on).apply()
+        NewEpisodeJob.schedule(this)
+        if (!on) {
+            toast(tr("Episodi nuovi accesi: controllo una volta al giorno col Wi-Fi", "New episodes on: checked once a day on Wi-Fi"))
+            askNotifications(asked = true)
+        } else toast(tr("Episodi nuovi spenti", "New episodes off"))
+        showSettings()
+    }
+
+    private fun chooseNewEpisodes(show: Show) {
+        val general = NewEpisodeJob.generalOn(this)
+        val values = listOf<Boolean?>(null, true, false)
+        val choices = values.map { value ->
+            when (value) {
+                null -> Choice(tr("Come nelle Impostazioni", "As in Settings"), if (general) tr("Acceso", "On") else tr("Spento", "Off"))
+                true -> Choice(tr("Avvisami", "Notify me"))
+                false -> Choice(tr("Non avvisarmi", "Don't notify me"))
+            }
+        }
+        choiceSheet(tr("Episodi nuovi", "New episodes"), choices, values.indexOf(show.newEpisodes)) { i ->
+            updateShows { withNewEpisodes(it, show.key, values[i]) }
+            NewEpisodeJob.schedule(this)
+            if (values[i] ?: general) askNotifications(asked = true)
+            showPanel(show.key)
         }
     }
 
@@ -439,7 +517,7 @@ class MainActivity : Activity() {
     // segue la serie più recente, quindi si ripubblicano quando cambiano le serie
     private fun publishShortcuts() {
         val manager = getSystemService(ShortcutManager::class.java) ?: return
-        val list = appShortcuts(!prefs.getString("host", "").isNullOrBlank(), if (historyOn()) loadShows() else emptyList())
+        val list = appShortcuts(!prefs.getString("host", "").isNullOrBlank(), if (historyOn()) loadShows() else emptyList(), canWake = usesAdb(device()))
         thread {
             val shortcuts = list.map { shortcut ->
                 val (action, iconId) = when (shortcut.kind) {
@@ -1271,7 +1349,7 @@ class MainActivity : Activity() {
                 done { notice(tr("Kodi non ha accettato il video", "Kodi didn't accept the video"), e.message.orEmpty()) }
                 return@thread
             } catch (e: Exception) {
-                done { notice(tr("Errore", "Error"), e.message.orEmpty()) }
+                done { notice(tr("Errore", "Error"), e.message.orEmpty(), e) }
                 return@thread
             }
             done {
@@ -1289,7 +1367,7 @@ class MainActivity : Activity() {
                         recordSent(episode, pageUri.host.orEmpty(), file, playing, video, page)
                         if (loadShows().none { it.key == episode.key }) notice(tr("Continua a guardare non ha salvato", "Keep watching didn't save"), tr("Serie non ritrovata dopo il salvataggio\n\n$page", "Series not found after saving\n\n$page"))
                     } catch (e: Exception) {
-                        notice(tr("Continua a guardare non ha salvato", "Keep watching didn't save"), "$e\n\n$page")
+                        notice(tr("Continua a guardare non ha salvato", "Keep watching didn't save"), "$e\n\n$page", e)
                     }
                 } else if (historyOn() && domainOf(pageUri.host).startsWith("animeunity.")) {
                     notice(tr("Continua a guardare non ha salvato", "Keep watching didn't save"), tr("Episodio: ${episode != null}, video: ${file != null}\n\n$page", "Episode: ${episode != null}, video: ${file != null}\n\n$page"))
@@ -1325,7 +1403,18 @@ class MainActivity : Activity() {
         url: String, referer: String, userAgent: String, title: String, viaPhone: Boolean = false,
         subtitles: List<SiteSubtitle> = emptyList(), onSubtitles: (List<SubtitleTrack>) -> Unit = {},
     ): JSONObject {
-        val file = streams.kodiFile(url, streamHeaders(url, referer, userAgent), viaPhone, subtitles, onSubtitles)
+        val file = streams.kodiFile(url, streamHeaders(url, referer, userAgent), viaPhone, subtitles, onSubtitles = onSubtitles, onUnreadable = { reason ->
+            val host = Uri.parse(url).host.orEmpty()
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) notice(
+                    tr("Il telefono non legge il video", "The phone can't read the video"),
+                    tr(
+                        "$host non ha dato la playlist al telefono ($reason). Il link va a Kodi così com'è, ma probabilmente non partirà: alcuni siti lo accettano una volta sola o solo dal browser.",
+                        "$host didn't give the playlist to the phone ($reason). The link goes to Kodi as it is, but it probably won't start: some sites accept it only once or only from the browser.",
+                    ),
+                )
+            }
+        })
         rememberTitle(queueKey(file), title)
         return JSONObject().put("file", file)
     }
@@ -1350,7 +1439,8 @@ class MainActivity : Activity() {
 
     // Alcuni player (StreamingCommunity con vidxgo, 2026-10-21) danno playlist con un token che vale una volta sola:
     // dopo il browser, il telefono e Kodi ricevono 403. Le playlist .m3u8 le scarica l'app al posto del WebView, con i
-    // suoi header e cookie, e se ne tiene una copia per l'invio a Kodi. null (il WebView fa da sé) se qualcosa va storto.
+    // suoi header e cookie, e se ne tiene una copia per l'invio a Kodi. null (il WebView fa da sé) se qualcosa va storto
+    // o se il sito risponde con un errore.
     private fun capturePlaylist(request: WebResourceRequest): WebResourceResponse? = try {
         val url = request.url.toString()
         val conn = URL(url).openConnection() as HttpURLConnection
@@ -1368,33 +1458,52 @@ class MainActivity : Activity() {
         val code = conn.responseCode
         val body = (if (code < 400) conn.inputStream else conn.errorStream)?.use { it.readBytes() } ?: ByteArray(0)
         conn.headerFields["Set-Cookie"]?.forEach { cookies.setCookie(url, it) }
-        if (code in 200..299) streams.capture(url, body, conn.url.toString())
-        WebResourceResponse(
-            conn.contentType?.substringBefore(';')?.trim() ?: "application/vnd.apple.mpegurl", "utf-8", code,
-            conn.responseMessage?.takeIf { it.isNotBlank() } ?: "OK", forwardedHeaders(conn.headerFields, origin),
-            ByteArrayInputStream(body)
-        )
+        if (code !in 200..299) {
+            // Rifiutata all'app ma forse non al WebView (header che solo il browser manda: 2026-12-26, vidxgo dava 403
+            // all'app e il player sul telefono non partiva più). Il WebView riprova da sé, senza copia per Kodi.
+            streams.refused(url, "HTTP $code")
+            null
+        } else {
+            streams.capture(url, body, conn.url.toString())
+            WebResourceResponse(
+                conn.contentType?.substringBefore(';')?.trim() ?: "application/vnd.apple.mpegurl", "utf-8", code,
+                conn.responseMessage?.takeIf { it.isNotBlank() } ?: "OK", forwardedHeaders(conn.headerFields, origin),
+                ByteArrayInputStream(body)
+            )
+        }
     } catch (e: Exception) {
         null
     }
 
-    // AnimeUnity: dopo l'invio si accodano da soli gli N episodi successivi, subito dopo quello mandato.
-    // L'elenco degli episodi e il player di ognuno si leggono dalla pagina del sito, il link video dal player.
+    // AnimeUnity e AnimeSaturn (#183): dopo l'invio si accodano da soli gli N episodi successivi, subito dopo quello mandato.
+    // AnimeUnity: l'elenco degli episodi e il player di ognuno si leggono dalla pagina del sito, il link video dal player.
+    // AnimeSaturn: vedi queueNextSaturn
     private fun queueNextEpisodes(kodi: Kodi, page: String, after: Int, userAgent: String, title: String) {
         val uri = Uri.parse(page)
-        val sentEpisode = if (historyOn()) episodeFromPage(uri.host, uri.path, uri.encodedQuery, title) else null
+        // Solo dopo Manda a Kodi dalla pagina aperta (non da Riprendi su Kodi o ⏭)
+        if (web.url != page && page != pageUrl) return
+        // AnimeSaturn: dalla pagina del player (/watch?file=…) l'episodio è l'ultima pagina -ep- aperta prima
+        val saturnPath = animeSaturnEpisodePath(uri.host, uri.path, historyPaths())
+        val sentEpisode = if (!historyOn()) null
+            else if (saturnPath != null) episodeFromPage(uri.host, saturnPath, null, title)
+            else episodeFromPage(uri.host, uri.path, uri.encodedQuery, title)
         // Quanti: la scelta della serie (pannello della serie), se no quella di ⋮ → Impostazioni
         val count = autoNextOf(loadShows(), sentEpisode?.key, prefs.getInt("autoNext", DEFAULT_AUTO_NEXT))
-        if (count <= 0 || !isAnimeUnityEpisode(uri.host, uri.path)) return
-        if (web.url != page) return
+        if (count <= 0) return
+        if (saturnPath != null) return queueNextSaturn(kodi, uri, saturnPath, count, after, userAgent, title, sentEpisode)
+        if (!isAnimeUnityEpisode(uri.host, uri.path) || web.url != page) return
         val base = uri.path.orEmpty().trimEnd('/').substringBeforeLast('/')
         web.evaluateJavascript(NEXT_EPISODES_JS.replace("COUNT", count.toString())) { result ->
-            val reply = (JSONTokener(result).nextValue() as? String)?.let { JSONObject(it) }
-            val next = reply?.optJSONArray("next")
-            if (next == null || next.length() == 0) {
-                toast(if (reply?.has("next") == true) tr("Era l'ultimo episodio", "That was the last episode") else tr("Episodio successivo non trovato: usa + Coda", "Next episode not found: use + Queue"))
+            val reply = runCatching { (JSONTokener(result).nextValue() as? String)?.let { JSONObject(it) } }.getOrNull()
+            // #174: se la pagina non ha più la struttura che l'app conosce lo si dice, invece di "non trovato"
+            nextEpisodesProblem(reply)?.let { problem ->
+                checkSiteChange(web, page, autoQueueFeature(), problem) { changed ->
+                    if (!changed) toast(tr("Episodio successivo non trovato: usa + Coda", "Next episode not found: use + Queue"))
+                }
                 return@evaluateJavascript
             }
+            val next = reply!!.getJSONArray("next")
+            if (next.length() == 0) return@evaluateJavascript toast(tr("Era l'ultimo episodio", "That was the last episode"))
             val queuedNumbers = mutableListOf<String>()
             fun queueAt(i: Int) {
                 if (i >= next.length()) {
@@ -1404,10 +1513,12 @@ class MainActivity : Activity() {
                 val episode = next.getJSONObject(i)
                 val number = episode.optString("number")
                 val embed = episode.optString("embed").takeIf { it.startsWith("http") }
-                    ?: return notice(tr("Episodio $number non messo in coda", "Episode $number not queued"), tr("Non ho trovato il suo player sulla pagina. Aprilo e usa + Coda.", "Couldn't find its player on the page. Open it and use + Queue."))
-                resolveVixCloud(embed, userAgent) { stream ->
+                    ?: return checkSiteChange(web.takeIf { it.url == page }, page, autoQueueFeature(), "embed") { changed ->
+                        if (!changed) notice(tr("Episodio $number non messo in coda", "Episode $number not queued"), tr("Non ho trovato il suo player sulla pagina. Aprilo e usa + Coda.", "Couldn't find its player on the page. Open it and use + Queue."))
+                    }
+                resolveVixCloud(embed, userAgent, feature = autoQueueFeature()) { stream, changed ->
                     if (stream == null) {
-                        notice(tr("Episodio $number non messo in coda", "Episode $number not queued"), tr("Non ho trovato il link del video. Aprilo e usa + Coda.", "Couldn't find the video link. Open it and use + Queue."))
+                        if (!changed) notice(tr("Episodio $number non messo in coda", "Episode $number not queued"), tr("Non ho trovato il link del video. Aprilo e usa + Coda.", "Couldn't find the video link. Open it and use + Queue."))
                         return@resolveVixCloud
                     }
                     thread {
@@ -1436,20 +1547,79 @@ class MainActivity : Activity() {
         }
     }
 
+    // AnimeSaturn (#183): gli episodi dopo si ricavano dall'indirizzo (-ep-<N+1>, -ep-<N+2>…) e ognuno si apre, uno
+    // alla volta, in un WebView invisibile come per Riprendi su Kodi (saturnStream). Ci si ferma al primo che non è
+    // ancora uscito (404) senza avvisi, o al primo che non va (con un avviso solo se il sito è cambiato o Kodi rifiuta).
+    // Come + Coda non si accoda un link che scade prima del suo turno, se la scadenza si legge dal link
+    private fun queueNextSaturn(kodi: Kodi, uri: Uri, path: String, count: Int, after: Int, userAgent: String, title: String, sentEpisode: EpisodePage?) {
+        val next = animeSaturnNextPaths(path, count)
+        val origin = "${uri.scheme}://${uri.host}"
+        val queuedNumbers = mutableListOf<Int>()
+        fun summary() {
+            if (queuedNumbers.isNotEmpty()) toast(tr("In coda anche: episodio ${queuedNumbers.joinToString(", ")}", "Also queued: episode ${queuedNumbers.joinToString(", ")}"))
+        }
+        fun queueAt(i: Int) {
+            if (i >= next.size || isFinishing) return summary()
+            val (number, nextPath) = next[i]
+            saturnStream("$origin$nextPath", userAgent, onMissing = {
+                // Non ancora uscito: niente avvisi, se non "era l'ultimo" quando non si è accodato niente
+                if (i == 0) toast(tr("Era l'ultimo episodio uscito", "That was the latest episode out")) else summary()
+            }, onFail = { hidden, lastPage, error ->
+                val finish = { changed: Boolean ->
+                    web.post { hidden.destroy() }
+                    if (!changed) {
+                        summary()
+                        toast(tr("Episodio $number non messo in coda: aprilo e usa + Coda", "Episode $number not queued: open it and use + Queue"))
+                        ErrorLog.record(tr("Episodio $number non messo in coda", "Episode $number not queued"), siteChangedDetail(autoQueueFeature(), lastPage, error ?: "timeout", null))
+                    }
+                }
+                if (error == null) finish(false) else checkSiteChange(hidden, lastPage, autoQueueFeature(), error, finish)
+            }) { stream, referer, episodePage ->
+                thread {
+                    var file: String? = null
+                    val problem = try {
+                        kodi.insertAt(after + 1 + i, {
+                            kodiItem(stream, referer, userAgent, nextEpisodeTitle(title, number.toString())).also { file = it.getString("file") }
+                        }) { expiryProblem(stream, it) }
+                    } catch (e: Exception) {
+                        "Kodi: ${e.message}"
+                    }
+                    runOnUiThread {
+                        if (problem != null) {
+                            summary()
+                            return@runOnUiThread notice(tr("Episodio $number non messo in coda", "Episode $number not queued"), problem)
+                        }
+                        if (sentEpisode != null && file != null) {
+                            val page = Uri.parse(episodePage)
+                            val queued = EpisodePage(sentEpisode.key, sentEpisode.site, sentEpisode.series, null, number, page.path ?: nextPath)
+                            recordSent(queued, page.host ?: uri.host.orEmpty(), file!!, playing = false, video = null)
+                        }
+                        queuedNumbers += number
+                        queueAt(i + 1)
+                    }
+                }
+            }
+        }
+        queueAt(0)
+    }
+
     // Il link video (playlist VixCloud con token) esiste solo dentro la pagina del player: la si carica in un
     // WebView invisibile e si legge window.masterPlaylist, senza far partire il video
-    private fun resolveVixCloud(embed: String, userAgent: String, referer: String = pageUrl, onResult: (String?) -> Unit) {
+    // onResult riceve il link, o null e changed = true se ha già avvisato che il player è cambiato (#174, con feature:
+    // la funzione che non va più)
+    private fun resolveVixCloud(embed: String, userAgent: String, referer: String = pageUrl, feature: String? = null, onResult: (String?, Boolean) -> Unit) {
         val hidden = WebView(this)
         hidden.settings.javaScriptEnabled = true
         hidden.settings.userAgentString = userAgent
         // AnimeSaturn: il player dentro l'iframe chiede il video da solo, anche senza un tocco
         hidden.settings.mediaPlaybackRequiresUserGesture = false
         var done = false
-        val finish = { stream: String? ->
+        var loaded: String? = null
+        val finish = { stream: String?, changed: Boolean ->
             if (!done) {
                 done = true
                 web.post { hidden.destroy() }
-                onResult(stream)
+                onResult(stream, changed)
             }
         }
         hidden.webViewClient = object : WebViewClient() {
@@ -1457,36 +1627,81 @@ class MainActivity : Activity() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = !request.isRedirect
 
             override fun onPageFinished(view: WebView, url: String) {
+                loaded = url
                 view.evaluateJavascript(MASTER_PLAYLIST_JS) { result ->
                     // Un redirect può arrivare qui prima della pagina vera: si aspetta quella o il timeout
-                    (JSONTokener(result).nextValue() as? String)?.let(finish)
+                    (JSONTokener(result).nextValue() as? String)?.let { finish(it, false) }
                 }
             }
         }
         hidden.loadUrl(embed, mapOf("Referer" to referer))
-        web.postDelayed({ finish(null) }, 15000)
+        web.postDelayed({
+            // La pagina del player si è caricata ma window.masterPlaylist non c'è: si guarda se il player è cambiato
+            val page = loaded
+            if (done || feature == null || page == null) finish(null, false)
+            else checkSiteChange(hidden, page, feature, "master") { changed -> finish(null, changed) }
+        }, 15000)
+    }
+
+    private fun autoQueueFeature() = tr("l'accodamento automatico degli episodi", "automatic queueing of episodes")
+
+    private fun resumeFeature() = tr("Riprendi su Kodi (e ⏭ a coda finita)", "Resume on Kodi (and ⏭ at the end of the queue)")
+
+    private fun watchingFeature() = tr("Continua a guardare (serie e numero dell'episodio)", "Continue watching (series and episode number)")
+
+    // #174: avvisi "il sito è cambiato" già mostrati, per sito e funzione: uno solo finché l'app è aperta
+    private val siteChangeShown = mutableSetOf<String>()
+
+    // Uno script nella pagina non ha trovato quello che cercava (error, vedi siteErrorLabel). Si guarda cosa c'è nella
+    // pagina (view, null se non è più quella) e, se non è una pagina di controllo (Cloudflare) o un errore di rete,
+    // si avvisa chiaramente che il sito è cambiato e si scrive nel diario degli errori cosa la pagina conteneva.
+    // done(true) se è un sito cambiato: chi chiama allora non mostra il suo errore generico
+    private fun checkSiteChange(view: WebView?, page: String, feature: String, error: String, done: (Boolean) -> Unit = {}) {
+        fun decide(probe: PageProbe?) {
+            if (!isSiteChange(error, probe)) return done(false)
+            val site = domainOf(Uri.parse(page).host).ifBlank { page }
+            if (siteChangeShown.add("$site|$feature") && !isFinishing) {
+                ErrorLog.record(siteChangedTitle(site), siteChangedDetail(feature, page, error, probe))
+                AlertDialog.Builder(this)
+                    .setTitle(siteChangedTitle(site))
+                    .setMessage(siteChangedMessage(feature))
+                    .setPositiveButton(tr("Segnala", "Report")) { _, _ -> showProblemReport() }
+                    .setNegativeButton("OK", null)
+                    .show()
+            }
+            done(true)
+        }
+        if (view == null) return decide(null)
+        view.evaluateJavascript(PAGE_PROBE_JS) { result ->
+            decide(parseProbe(runCatching { JSONTokener(result).nextValue() as? String }.getOrNull()))
+        }
     }
 
     // Accende la TV e apre Kodi via ADB in rete (#31): la Fire TV si sveglia, con HDMI-CEC accende la TV e la
     // porta sul suo ingresso, poi Kodi va in primo piano. Si avvisa quando Kodi risponde, così si può mandare il video.
     // La Fire TV si prova prima all'ultimo IP che ha funzionato (o a quello di Kodi), poi si cerca in tutta la rete.
     private fun wakeKodi() {
+        if (!usesAdb(device())) return notice(tr("Accendi a mano", "Turn it on by hand"),
+            tr("Su un ${deviceLabel(DeviceKind.OTHER).lowercase()} l'app non può accendere la TV: accendila e apri Kodi, poi manda il video. Se Kodi è su una Fire TV o un'Android TV, sceglilo in ⋮ → Impostazioni → Dispositivo.",
+                "On an ${deviceLabel(DeviceKind.OTHER).lowercase()} the app can't turn on the TV: turn it on and open Kodi, then send the video. If Kodi is on a Fire TV or an Android TV, choose it in ⋮ → Settings → Device."))
         val kodiHost = prefs.getString("host", "").orEmpty()
         val known = listOfNotNull(prefs.getString("adbHost", null), adbHost(kodiHost).ifBlank { null }).distinct()
         val local = localAddress()
+        // Con più Kodi salvati (#182) le Fire TV degli altri non si accendono al posto di questa
+        val others = otherKodis().flatMap { listOfNotNull(it.adbHost, adbHost(it.host).ifBlank { null }) }.toSet()
         toast(tr("Accendo la TV…", "Turning on the TV…"))
         thread {
             val reachable = findAdb(known, timeout = 1500)
             val found = reachable.ifEmpty {
-                runOnUiThread { toast(tr("Cerco la Fire TV in rete…", "Looking for the Fire TV on the network…")) }
-                local?.let { (address, prefix) -> findAdb(subnetHosts(address, prefix)) }.orEmpty()
+                runOnUiThread { toast(tr("Cerco la ${deviceShort(device())} in rete…", "Looking for the ${deviceShort(device())} on the network…")) }
+                local?.let { (address, prefix) -> findAdb(subnetHosts(address, prefix).filter { it !in others }) }.orEmpty()
             }
             runOnUiThread {
                 when {
-                    found.isEmpty() -> notice(tr("Fire TV non trovata", "Fire TV not found"), tr("Nessun dispositivo risponde sulla porta 5555.\n\n$NO_ADB_HELP", "No device answers on port 5555.\n\n$NO_ADB_HELP"))
+                    found.isEmpty() -> notice(tr("${deviceShort(device())} non trovata", "${deviceShort(device())} not found"), tr("Nessun dispositivo risponde sulla porta 5555.\n\n${noAdbHelp(device())}", "No device answers on port 5555.\n\n${noAdbHelp(device())}"))
                     found.size == 1 -> wakeAt(found[0])
                     else -> AlertDialog.Builder(this)
-                        .setTitle(tr("Quale Fire TV?", "Which Fire TV?"))
+                        .setTitle(tr("Quale ${deviceShort(device())}?", "Which ${deviceShort(device())}?"))
                         .setItems(found.toTypedArray()) { _, i -> wakeAt(found[i]) }
                         .show()
                 }
@@ -1508,20 +1723,20 @@ class MainActivity : Activity() {
                     runOnUiThread {
                         notice(
                             tr("Conferma sulla TV", "Confirm on the TV"),
-                            tr("La Fire TV chiede se consentire il debug da questo telefono: spunta \"Consenti sempre da questo computer\" e premi OK. Serve solo la prima volta.", "The Fire TV asks whether to allow debugging from this phone: tick \"Always allow from this computer\" and press OK. Only the first time.")
+                            tr("La TV chiede se consentire il debug da questo telefono: spunta \"Consenti sempre da questo computer\" e premi OK. Serve solo la prima volta.", "The TV asks whether to allow debugging from this phone: tick \"Always allow from this computer\" and press OK. Only the first time.")
                         )
                     }
                 })
                 null
             } catch (e: SocketTimeoutException) {
-                if (confirming) tr("La TV non ha confermato in tempo. Premi di nuovo il pulsante di accensione e accetta la richiesta sullo schermo.", "The TV didn't confirm in time. Press the power button again and accept the request on screen.") else tr("Non risponde a $ip.\n\n$NO_ADB_HELP", "No answer at $ip.\n\n$NO_ADB_HELP")
+                if (confirming) tr("La TV non ha confermato in tempo. Premi di nuovo il pulsante di accensione e accetta la richiesta sullo schermo.", "The TV didn't confirm in time. Press the power button again and accept the request on screen.") else tr("Non risponde a $ip.\n\n${noAdbHelp(device())}", "No answer at $ip.\n\n${noAdbHelp(device())}")
             } catch (e: IOException) {
-                if (confirming) tr("La TV ha rifiutato il telefono. Premi di nuovo il pulsante di accensione e accetta la richiesta sullo schermo.", "The TV refused the phone. Press the power button again and accept the request on screen.") else tr("Non risponde a $ip.\n\n$NO_ADB_HELP", "No answer at $ip.\n\n$NO_ADB_HELP")
+                if (confirming) tr("La TV ha rifiutato il telefono. Premi di nuovo il pulsante di accensione e accetta la richiesta sullo schermo.", "The TV refused the phone. Press the power button again and accept the request on screen.") else tr("Non risponde a $ip.\n\n${noAdbHelp(device())}", "No answer at $ip.\n\n${noAdbHelp(device())}")
             } catch (e: Exception) {
                 e.message.orEmpty()
             }
             if (problem != null) {
-                runOnUiThread { notice(tr("Fire TV non raggiungibile", "Fire TV not reachable"), problem) }
+                runOnUiThread { notice(tr("${deviceShort(device())} non raggiungibile", "${deviceShort(device())} not reachable"), problem) }
                 return@thread
             }
             prefs.edit().putString("adbHost", ip).apply()
@@ -1578,9 +1793,12 @@ class MainActivity : Activity() {
     private fun relocateKodi(oldHost: String, retry: () -> Unit) {
         searchingKodi = true
         refreshCastButton()
-        discoverKodi { found ->
+        val others = otherKodis().map { it.host }.toSet()
+        discoverKodi { all ->
             searchingKodi = false
             refreshCastButton()
+            // Gli altri Kodi salvati (#182) rispondono in rete, ma non sono questo che ha cambiato indirizzo
+            val found = all.filter { it !in others }
             val moveTo = { host: String ->
                 val name = kodiNames[host].orEmpty()
                 saveLogins(moveLogin(loadLogins(), oldHost, host, name, currentNetwork()))
@@ -1660,9 +1878,190 @@ class MainActivity : Activity() {
             .show()
     }
 
+    // Più Kodi in casa (#182). Il Kodi attivo com'è adesso in prefs
+    private fun activeKodi(): SavedKodi? {
+        val host = prefs.getString("host", "").orEmpty()
+        if (host.isBlank()) return null
+        return SavedKodi("", "", host, prefs.getString("name", "").orEmpty(), prefs.getBoolean("manual", false), prefs.getString("adbHost", null), prefs.getString("device", null))
+    }
+
+    // Su cosa gira il Kodi attivo: Fire TV se non è mai stato scelto (Device.kt)
+    private fun device(): DeviceKind = deviceKind(prefs.getString("device", null))
+
+    // Fire TV, Android TV o altro: al primo avvio e per ogni Kodi aggiunto, prima di cercarlo; poi da Impostazioni
+    private fun chooseDevice(first: Boolean = false, current: DeviceKind? = null, pick: (DeviceKind) -> Unit) {
+        val kinds = DeviceKind.entries
+        choiceSheet(if (first) tr("Benvenuto! Su cosa gira Kodi?", "Welcome! What does Kodi run on?") else tr("Su cosa gira Kodi?", "What does Kodi run on?"),
+            kinds.map { Choice(deviceLabel(it), deviceDetail(it)) }, current?.let { kinds.indexOf(it) } ?: -1) { pick(kinds[it]) }
+    }
+
+    // Da Impostazioni: cambia il dispositivo del Kodi attivo (e la sua voce nell'elenco)
+    private fun changeDevice() {
+        chooseDevice(current = device()) { kind ->
+            prefs.edit().putString("device", kind.id).apply()
+            val list = kodisFromJson(prefs.getString("kodis", null))
+            val activeId = prefs.getString("kodiActive", null)
+            if (activeId != null) storeKodis(list.map { if (it.id == activeId) it.copy(device = kind.id) else it }, activeId)
+            kodiChanged()
+            showSettings()
+        }
+    }
+
+    // I Kodi salvati, con dentro l'attivo aggiornato (il suo indirizzo può essere cambiato da solo)
+    private fun savedKodis(): List<SavedKodi> {
+        val (list, id) = syncActive(kodisFromJson(prefs.getString("kodis", null)), prefs.getString("kodiActive", null), activeKodi(), UUID.randomUUID().toString())
+        storeKodis(list, id)
+        return list
+    }
+
+    private fun storeKodis(list: List<SavedKodi>, activeId: String?) {
+        prefs.edit().putString("kodis", kodisToJson(list)).apply {
+            if (activeId != null) putString("kodiActive", activeId) else remove("kodiActive")
+        }.apply()
+    }
+
+    // Gli altri Kodi salvati, senza scrivere niente: per non scambiarli con quello attivo in rete
+    private fun otherKodis(): List<SavedKodi> {
+        val activeId = prefs.getString("kodiActive", null)
+        val host = prefs.getString("host", "").orEmpty()
+        return kodisFromJson(prefs.getString("kodis", null)).filter { it.id != activeId && it.host != host }
+    }
+
+    // Nome del Kodi attivo per barra, pagina iniziale e telecomando: quello scelto nell'elenco, se no quello in rete
+    private fun activeKodiTitle(): String {
+        val activeId = prefs.getString("kodiActive", null)
+        val label = kodisFromJson(prefs.getString("kodis", null)).firstOrNull { it.id == activeId }?.label.orEmpty()
+        return label.ifBlank { prefs.getString("name", "").orEmpty().ifBlank { "Kodi" } }
+    }
+
+    // Cambia il Kodi attivo: tutto il resto (invio, coda, telecomando, tendina, widget, riquadro) legge prefs e lo segue
+    private fun useKodi(kodi: SavedKodi) {
+        savedKodis()
+        prefs.edit()
+            .putString("host", kodi.host)
+            .putString("name", kodi.name)
+            .putBoolean("manual", kodi.manual)
+            .putString("kodiActive", kodi.id)
+            .apply { if (kodi.adbHost != null) putString("adbHost", kodi.adbHost) else remove("adbHost") }
+            .apply { if (kodi.device != null) putString("device", kodi.device) else remove("device") }
+            .apply()
+        kodiChanged()
+        toast(tr("Ora su ${kodiTitle(kodi)}", "Now on ${kodiTitle(kodi)}"))
+    }
+
+    // Dopo un cambio di Kodi: niente stato del vecchio nella barra, nella pagina iniziale e nel widget
+    private fun kodiChanged() {
+        miniNow = null
+        kodiReachable = null
+        if (home.visibility == View.VISIBLE) refreshHome() else refreshKodiCard()
+        showMini(null)
+        readMini()
+        publishShortcuts()
+    }
+
+    // Elenco dei Kodi: tocco = usa questo, pressione lunga = rinomina, cambia indirizzo o togli. Sotto, aggiungerne uno
+    // a mano o tra quelli che si annunciano in rete
+    private fun showKodis() {
+        val list = savedKodis()
+        val activeId = prefs.getString("kodiActive", null)
+        lateinit var dialog: Dialog
+        fun action(text: String, go: () -> Unit) = Button(this).apply {
+            this.text = text
+            isAllCaps = false
+            stateListAnimator = null
+            background = rounded(sys(R.color.system_accent2_100, R.color.system_accent2_700), 18)
+            setTextColor(sys(R.color.system_accent2_900, R.color.system_accent2_100))
+            setPadding(dp(16), 0, dp(16), 0)
+            setOnClickListener { dialog.dismiss(); go() }
+        }
+        val footer = section(
+            LinearLayout(this).apply {
+                addView(action(tr("Aggiungi", "Add")) { askKodiAddress(adding = true) }, LinearLayout.LayoutParams(-2, dp(40)).apply { marginEnd = dp(8) })
+                addView(action(tr("Cerca in rete", "Search the network")) { findMoreKodis() }, LinearLayout.LayoutParams(-2, dp(40)))
+            },
+            homeText(tr("Tieni premuto un Kodi per rinominarlo o toglierlo.", "Hold a Kodi to rename or remove it."), 13f, bold = false).apply {
+                maxLines = 2
+                setPadding(dp(4), dp(12), dp(4), 0)
+            },
+        ).apply { setPadding(dp(4), dp(8), dp(4), 0) }
+        dialog = choiceSheet(
+            tr("Kodi in casa", "Kodi at home"),
+            list.map { k -> Choice(kodiTitle(k), listOfNotNull(k.host, k.name.takeIf { it.isNotBlank() && it != kodiTitle(k) }).joinToString(" · ")) },
+            list.indexOfFirst { it.id == activeId },
+            footer,
+            hold = { i -> kodiOptions(list[i]) },
+        ) { i -> if (list[i].id != activeId) useKodi(list[i]) }
+    }
+
+    private fun kodiOptions(kodi: SavedKodi) {
+        val active = kodi.id == prefs.getString("kodiActive", null)
+        val list = savedKodis()
+        val actions = mutableListOf<Pair<String, () -> Unit>>(
+            tr("Rinomina", "Rename") to { renameKodi(kodi, kodiTitle(kodi)) },
+            tr("Cambia indirizzo", "Change address") to {
+                if (!active) useKodi(kodi)
+                askKodiAddress()
+            },
+        )
+        if (list.size > 1) actions += tr("Togli", "Remove") to {
+            AlertDialog.Builder(this)
+                .setTitle(tr("Togliere ${kodiTitle(kodi)}?", "Remove ${kodiTitle(kodi)}?"))
+                .setMessage(tr("Il Kodi esce dall'elenco. Puoi aggiungerlo di nuovo quando vuoi.", "The Kodi leaves the list. You can add it again any time."))
+                .setPositiveButton(tr("Togli", "Remove")) { _, _ ->
+                    val rest = withoutKodi(savedKodis(), kodi.id)
+                    storeKodis(rest, if (active) null else prefs.getString("kodiActive", null))
+                    if (active) useKodi(rest.first()) else showKodis()
+                }
+                .setNegativeButton(tr("Annulla", "Cancel"), null)
+                .show()
+        }
+        sheet(kodiTitle(kodi), section(homeText(kodi.host, 14f, bold = false).apply { setPadding(dp(24), 0, dp(24), dp(8)) }), *actions.toTypedArray())
+    }
+
+    private fun renameKodi(kodi: SavedKodi, proposed: String) {
+        val field = EditText(this).apply {
+            setText(proposed)
+            selectAll()
+            isSingleLine = true
+            hint = tr("Es. Salotto, Camera", "E.g. Living room, Bedroom")
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+        }
+        AlertDialog.Builder(this)
+            .setTitle(tr("Nome di questo Kodi", "Name of this Kodi"))
+            .setView(section(field).apply { setPadding(dp(24), dp(8), dp(24), 0) })
+            .setPositiveButton(tr("Salva", "Save")) { _, _ ->
+                storeKodis(withKodiLabel(savedKodis(), kodi.id, field.text.toString()), prefs.getString("kodiActive", null))
+                kodiChanged()
+            }
+            .setNegativeButton(tr("Annulla", "Cancel"), null)
+            .show()
+    }
+
+    // I Kodi che si annunciano in rete e non sono ancora nell'elenco: uno tocco e c'è
+    private fun findMoreKodis() {
+        toast(tr("Cerco Kodi sul Wi-Fi…", "Looking for Kodi on the Wi-Fi…"))
+        discoverKodi { found ->
+            val list = savedKodis()
+            val fresh = notSaved(list, found)
+            if (fresh.isEmpty()) {
+                toast(if (found.isEmpty()) tr("Nessun Kodi trovato in rete", "No Kodi found on the network") else tr("Sono già tutti nell'elenco", "They're all in the list already"))
+                return@discoverKodi
+            }
+            choiceSheet(tr("Aggiungi quale?", "Add which one?"), fresh.map { Choice(kodiNames[it].orEmpty().ifBlank { it }, it) }, -1) { i ->
+                val host = fresh[i]
+                val name = kodiNames[host].orEmpty()
+                storeKodis(withKodiAdded(list, SavedKodi(UUID.randomUUID().toString(), suggestedKodiLabel(list, name), host, name)), prefs.getString("kodiActive", null))
+                toast(tr("Aggiunto: tocca per usarlo", "Added: tap it to use it"))
+                showKodis()
+            }
+        }
+    }
+
     // Due modi alternativi per dire dov'è Kodi (ricerca in rete o IP scritto a mano) più l'accesso, comune a entrambi
-    private fun askKodiAddress() {
-        val saved = prefs.getString("host", "").orEmpty()
+    // adding = un Kodi in più (#182): il modulo parte vuoto e, salvato, il nuovo Kodi diventa quello attivo
+    // device = appena scelto con chooseDevice (primo avvio o Kodi aggiunto); null = resta quello salvato
+    private fun askKodiAddress(adding: Boolean = false, device: DeviceKind? = null) {
+        val saved = if (adding) "" else prefs.getString("host", "").orEmpty()
         val startManual = saved.isNotBlank() && prefs.getBoolean("manual", false)
         var chosen = if (startManual) "" else saved
         var searched = false
@@ -1691,7 +2090,7 @@ class MainActivity : Activity() {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             setText(if (startManual) saved else "")
         }
-        val manualHelp = label(tr("L'IP è in Fire TV → Impostazioni → La mia Fire TV → Info → Rete. La porta è quella di Kodi, di solito 8080.", "The IP is in Fire TV → Settings → My Fire TV → About → Network. The port is Kodi's, usually 8080."))
+        val manualHelp = label(manualIpHelp(device ?: device()))
         val manualPanel = section(host, manualHelp)
 
         val network = currentNetwork()
@@ -1737,11 +2136,15 @@ class MainActivity : Activity() {
 
         val form = section(tabs, autoPanel, manualPanel, authPanel).apply { setPadding(dp(24), dp(8), dp(24), 0) }
         AlertDialog.Builder(this)
-            .setTitle(tr("Dov'è Kodi?", "Where is Kodi?"))
+            .setTitle(if (adding) tr("Aggiungi un Kodi", "Add a Kodi") else tr("Dov'è Kodi?", "Where is Kodi?"))
             .setView(ScrollView(this).apply { addView(form) })
             .setPositiveButton(tr("Salva", "Save")) { _, _ ->
                 val manual = tabs.checkedRadioButtonId == manualTab.id
                 val newHost = if (manual) host.text.toString().trim() else chosen.ifBlank { saved }
+                if (adding && newHost.isBlank()) return@setPositiveButton
+                val before = if (adding) savedKodis() else emptyList()
+                if (adding) prefs.edit().remove("kodiActive").remove("adbHost").remove("device").putString("name", "").apply()
+                if (device != null) prefs.edit().putString("device", device.id).apply()
                 prefs.edit()
                     .putString("host", newHost)
                     .putString("name", if (manual) "" else kodiNames[newHost] ?: prefs.getString("name", ""))
@@ -1753,6 +2156,13 @@ class MainActivity : Activity() {
                     network == null -> {}
                     typed.first.isEmpty() -> saveLogins(replaceLogin(loadLogins(), newHost, prefs.getString("name", "").orEmpty(), network, null))
                     typed != login || newHost != saved -> storeLogin(newHost, network, typed)
+                }
+                if (adding) {
+                    val list = savedKodis()
+                    val added = list.firstOrNull { it.id == prefs.getString("kodiActive", null) }
+                    kodiChanged()
+                    // Un nome per distinguerlo dagli altri, se è davvero nuovo
+                    if (added != null && before.none { it.id == added.id }) renameKodi(added, suggestedKodiLabel(before, added.name))
                 }
             }
             .setNegativeButton(tr("Annulla", "Cancel"), null)
@@ -1797,7 +2207,7 @@ class MainActivity : Activity() {
                 runOnUiThread { askLogin(host, login, wrong = login != null) { onKodi(work, done, it) } }
                 return@thread
             } catch (e: Exception) {
-                runOnUiThread { notice(tr("Kodi non ha risposto", "Kodi didn't answer"), e.message.orEmpty()) }
+                runOnUiThread { notice(tr("Kodi non ha risposto", "Kodi didn't answer"), e.message.orEmpty(), e) }
                 return@thread
             }
             runOnUiThread {
@@ -1820,7 +2230,9 @@ class MainActivity : Activity() {
 
         val close = iconButton(it.franc.casttokodi.R.drawable.ic_arrow_down, tr("Chiudi", "Close")) { dialog.dismiss() }
         val chip = TextView(this).apply {
-            text = prefs.getString("name", "").orEmpty().ifBlank { "Kodi" }
+            text = activeKodiTitle()
+            // Con più Kodi salvati (#182) il nome porta all'elenco per cambiarlo
+            if (savedKodis().size > 1) setOnClickListener { dialog.dismiss(); showKodis() }
             textSize = 13f
             typeface = Typeface.DEFAULT_BOLD
             maxLines = 1
@@ -2417,9 +2829,9 @@ class MainActivity : Activity() {
             setOnClickListener { onClick() }
         }
         val more = LinearLayout(this).apply {
-            listOf(
+            listOfNotNull(
                 pill("Timer") { chooseTimer() },
-                pill(tr("Accendi la TV", "Turn on the TV")) { wakeKodi() },
+                if (usesAdb(device())) pill(tr("Accendi la TV", "Turn on the TV")) { wakeKodi() } else null,
                 pill("−30 s") { video { kodi, id -> kodi.skip(id, -30) } },
                 pill("+30 s") { video { kodi, id -> kodi.skip(id, 30) } },
                 pill(tr("Vai al minuto", "Go to minute")) { now?.let { askSeek(it) { seconds -> video { kodi, id -> kodi.seekTo(id, seconds) } } } },
@@ -2510,26 +2922,39 @@ class MainActivity : Activity() {
         val login = savedLogin(host, currentNetwork())
         val adbHost = prefs.getString("adbHost", null)
         val autoNext = prefs.getInt("autoNext", DEFAULT_AUTO_NEXT)
+        val kodis = savedKodis()
         fun then(action: () -> Unit): () -> Unit = { dialog.dismiss(); action() }
         val content = section(
             settingsHeading("Kodi"),
             settingsRow(it.franc.casttokodi.R.drawable.ic_remote,
-                prefs.getString("name", "").orEmpty().ifBlank { tr("Dov'è Kodi?", "Where is Kodi?") },
+                if (host.isBlank()) tr("Dov'è Kodi?", "Where is Kodi?") else activeKodiTitle(),
                 if (host.isBlank()) tr("Non ancora scelto", "Not chosen yet") else listOfNotNull(
                     host,
                     if (prefs.getBoolean("manual", false)) tr("scritto a mano", "typed by hand") else tr("trovato da solo", "found by itself"),
                     if (login != null) tr("accesso con ${login.first}", "login as ${login.first}") else null,
                 ).joinToString(" · "),
                 then { askKodiAddress() }),
-            settingsRow(it.franc.casttokodi.R.drawable.ic_power, tr("Accendi la TV e apri Kodi", "Turn on the TV and open Kodi"),
-                if (adbHost != null) tr("Fire TV a $adbHost", "Fire TV at $adbHost") else tr("Serve il debug ADB sulla Fire TV", "Needs ADB debugging on the Fire TV"),
+            if (host.isBlank()) null else settingsRow(it.franc.casttokodi.R.drawable.ic_cast, tr("Dispositivo", "Device"),
+                deviceLabel(device()) + if (usesAdb(device())) "" else tr(" · senza accensione della TV", " · without turning on the TV"),
+                then { changeDevice() }),
+            if (kodis.size > 1) settingsRow(it.franc.casttokodi.R.drawable.ic_remote, tr("Kodi in casa", "Kodi at home"),
+                kodis.joinToString(", ") { kodiTitle(it) } + tr(" · tieni premuta la barra di Kodi per cambiarlo", " · hold the Kodi bar to switch"),
+                then { showKodis() })
+            else settingsRow(it.franc.casttokodi.R.drawable.ic_remote, tr("Aggiungi un altro Kodi", "Add another Kodi"),
+                tr("Un'altra TV, un box o un PC con Kodi", "Another TV, a box or a PC with Kodi"),
+                then { chooseDevice { askKodiAddress(adding = host.isNotBlank(), device = it) } }),
+            if (!usesAdb(device())) null else settingsRow(it.franc.casttokodi.R.drawable.ic_power, tr("Accendi la TV e apri Kodi", "Turn on the TV and open Kodi"),
+                if (adbHost != null) tr("${deviceShort(device())} a $adbHost", "${deviceShort(device())} at $adbHost") else tr("Serve il debug ADB sulla ${deviceShort(device())}", "Needs ADB debugging on the ${deviceShort(device())}"),
                 then { wakeKodi() }),
             settingsHeading(tr("Siti", "Sites")),
-            settingsRow(it.franc.casttokodi.R.drawable.ic_queue, tr("AnimeUnity: episodi successivi", "AnimeUnity: next episodes"), autoNextLabel(autoNext),
+            settingsRow(it.franc.casttokodi.R.drawable.ic_queue, tr("Anime: episodi successivi", "Anime: next episodes"), autoNextLabel(autoNext),
                 then { askAutoNext() }),
             settingsRow(it.franc.casttokodi.R.drawable.ic_skip_next, tr("Salta sigla", "Skip intro"),
                 skipModeLabel(KodiAccess.aniSkipOn(prefs), generalIntro()) + tr(" · per le serie senza una scelta loro", " · for series without their own choice"),
                 then { toggleAniSkip() }),
+            settingsRow(it.franc.casttokodi.R.drawable.ic_notifications, tr("Avvisami degli episodi nuovi", "Notify me of new episodes"),
+                newEpisodesLabel(NewEpisodeJob.generalOn(this), NewEpisodeJob.allowed(this)),
+                then { toggleNewEpisodes() }),
             settingsHeading(tr("Cronologia", "History")),
             settingsRow(it.franc.casttokodi.R.drawable.ic_history, tr("Ricorda dove sono arrivato", "Remember where I got to"), historyLabel(),
                 then { toggleHistory() }),
@@ -2551,8 +2976,12 @@ class MainActivity : Activity() {
                 languageChoiceLabel(prefs.getString("language", Lang.AUTO)),
                 then { chooseLanguage() }),
             settingsHeading(tr("Aiuto", "Help")),
-            settingsRow(it.franc.casttokodi.R.drawable.ic_article, tr("Log di Kodi", "Kodi log"), tr("Le ultime righe, da condividere se un video non parte", "The last lines, to share if a video won't start"),
+            settingsRow(it.franc.casttokodi.R.drawable.ic_checklist, tr("Controllo dell'impianto", "Setup check"), tr("Verifica con un tocco telefono, rete e Kodi", "Checks phone, network and Kodi with one tap"),
+                then { showSetupCheck() }),
+            if (!usesAdb(device())) null else settingsRow(it.franc.casttokodi.R.drawable.ic_article, tr("Log di Kodi", "Kodi log"), tr("Le ultime righe, da condividere se un video non parte", "The last lines, to share if a video won't start"),
                 then { showKodiLog() }),
+            settingsRow(it.franc.casttokodi.R.drawable.ic_bug_report, tr("Segnala un problema", "Report a problem"), problemLabel(),
+                then { showProblemReport() }),
             settingsRow(it.franc.casttokodi.R.drawable.ic_help, tr("Come si usa", "How to use it"), tr("La guida passo passo", "The step-by-step guide"),
                 then { open(TUTORIAL) }),
             settingsRow(it.franc.casttokodi.R.drawable.ic_info, tr("Versione ${installedVersion()}", "Version ${installedVersion()}"), tr("Tocca per cercare aggiornamenti", "Tap to check for updates"),
@@ -2576,7 +3005,7 @@ class MainActivity : Activity() {
     private fun askAutoNext() {
         val options = (0..MAX_AUTO_NEXT).map { autoNextLabel(it) }.toTypedArray()
         AlertDialog.Builder(this)
-            .setTitle(tr("AnimeUnity: episodi successivi", "AnimeUnity: next episodes"))
+            .setTitle(tr("Anime: episodi successivi", "Anime: next episodes"))
             .setSingleChoiceItems(options, prefs.getInt("autoNext", DEFAULT_AUTO_NEXT).coerceIn(0, MAX_AUTO_NEXT)) { d, i ->
                 prefs.edit().putInt("autoNext", i).apply()
                 d.dismiss()
@@ -2688,6 +3117,8 @@ class MainActivity : Activity() {
         }
         return homeCard().apply {
             gravity = Gravity.CENTER_VERTICAL
+            // Pressione lunga: scegli un altro Kodi (#182)
+            setOnLongClickListener { showKodis(); true }
             addView(badge, LinearLayout.LayoutParams(dp(40), dp(40)))
             addView(section(homeKodiTitle, homeKodiStatus), LinearLayout.LayoutParams(0, -2, 1f).apply {
                 marginStart = dp(16)
@@ -2700,11 +3131,11 @@ class MainActivity : Activity() {
     private fun refreshKodiCard() {
         if (!::homeKodiTitle.isInitialized) return
         val host = prefs.getString("host", "").orEmpty()
-        val name = prefs.getString("name", "").orEmpty().ifBlank { "Kodi" }
+        val name = activeKodiTitle()
         val playing = miniNow?.takeIf { it.playerId != null }
         homeKodiTitle.text = if (host.isBlank()) tr("Kodi non ancora scelto", "Kodi not chosen yet") else name
         homeKodiStatus.text = when {
-            host.isBlank() -> tr("Scegli la Fire TV con Kodi per mandarle i video", "Pick the Fire TV with Kodi to send it videos")
+            host.isBlank() -> tr("Scegli dov'è Kodi per mandargli i video", "Pick where Kodi is to send it videos")
             playing != null -> tr("Sta riproducendo: ${queueLabel(playing.file, playing.title, loadTitles())}", "Playing: ${queueLabel(playing.file, playing.title, loadTitles())}")
             kodiReachable == true -> tr("Acceso, nessun video in corso", "On, no video playing")
             kodiReachable == false -> tr("Spento o non raggiungibile", "Off or not reachable")
@@ -2713,7 +3144,8 @@ class MainActivity : Activity() {
         val (label, action) = when {
             host.isBlank() -> tr("Scegli", "Choose") to { askKodiAddress() }
             kodiReachable == true -> tr("Telecomando", "Remote") to { showPlayer() }
-            else -> tr("Accendi", "Turn on") to { wakeKodi() }
+            usesAdb(device()) -> tr("Accendi", "Turn on") to { wakeKodi() }
+            else -> tr("Riprova", "Retry") to { readMini() }
         }
         homeKodiButton.text = label
         homeKodiButton.setOnClickListener { action() }
@@ -2842,6 +3274,8 @@ class MainActivity : Activity() {
             isClickable = true
             contentDescription = tr("Kodi: tocca per il telecomando", "Kodi: tap for the remote")
             setOnClickListener { showPlayer() }
+            // Pressione lunga: scegli un altro Kodi (#182)
+            setOnLongClickListener { showKodis(); true }
             addView(row, FrameLayout.LayoutParams(-1, dp(64)))
             addView(miniProgress, FrameLayout.LayoutParams(-1, dp(3), Gravity.BOTTOM))
             visibility = View.GONE
@@ -2909,11 +3343,11 @@ class MainActivity : Activity() {
         val dot = if (playing != null) sys(R.color.system_accent1_500, R.color.system_accent1_200) else sys(R.color.system_neutral2_400, R.color.system_neutral2_500)
         miniStatus.setCompoundDrawablesRelativeWithIntrinsicBounds(circle(dot).apply { setSize(dp(8), dp(8)) }, null, null, null)
         if (playing == null || !video) {
-            miniTitle.text = prefs.getString("name", "").orEmpty().ifBlank { "Kodi" }
+            miniTitle.text = activeKodiTitle()
             miniStatus.text = if (playing != null) tr("Acceso, niente in riproduzione", "On, nothing playing") else tr("Spento o non raggiungibile", "Off or not reachable")
             miniProgress.visibility = View.GONE
             // Spento: il pulsante accende la TV; acceso e fermo: non serve
-            miniPlay.visibility = if (playing == null) View.VISIBLE else View.GONE
+            miniPlay.visibility = if (playing == null && usesAdb(device())) View.VISIBLE else View.GONE
             miniPlay.setImageDrawable(icon(it.franc.casttokodi.R.drawable.ic_power, onSurface))
             miniPlay.contentDescription = tr("Accendi la TV e apri Kodi", "Turn on the TV and open Kodi")
             return
@@ -2982,7 +3416,7 @@ class MainActivity : Activity() {
             episodeChoice.detailView?.text = episodeDetail(chosen)
         }
         val dialog = choiceSheet(tr("Sfondo", "Background"), listOf(
-            Choice(tr("Copertina", "Cover"), tr("L'immagine della serie presa dal sito", "The series picture from the site"), show.image?.let { loadFrame(it) }),
+            Choice(tr("Copertina", "Cover"), tr("L'immagine della serie presa dal sito o da MyAnimeList", "The series picture from the site or MyAnimeList"), show.image?.let { loadFrame(it) }),
             episodeChoice,
         ), if (show.cover) 0 else 1, footer = sliders) { i ->
             picked = true
@@ -3067,7 +3501,7 @@ class MainActivity : Activity() {
 
     // Pannello dal basso con un elenco di scelte, la spunta su quella attuale (checked, -1 nessuna); al tocco si chiude
     // e chiama pick con la posizione; footer, se c'è, va sotto le scelte
-    private fun choiceSheet(title: String, choices: List<Choice>, checked: Int, footer: View? = null, pick: (Int) -> Unit): Dialog {
+    private fun choiceSheet(title: String, choices: List<Choice>, checked: Int, footer: View? = null, hold: ((Int) -> Unit)? = null, pick: (Int) -> Unit): Dialog {
         lateinit var dialog: Dialog
         val list = section().apply { setPadding(dp(16), 0, dp(16), dp(16)) }
         choices.forEachIndexed { i, choice ->
@@ -3079,6 +3513,7 @@ class MainActivity : Activity() {
                 background = if (selected) rounded(sys(R.color.system_accent1_100, R.color.system_accent1_800), 16)
                     else RippleDrawable(ColorStateList.valueOf(0x33808080), null, GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(Color.WHITE) })
                 setOnClickListener { dialog.dismiss(); pick(i) }
+                if (hold != null) setOnLongClickListener { dialog.dismiss(); hold(i); true }
             }
             choice.image?.let { picture ->
                 row.addView(ImageView(this).apply {
@@ -3274,12 +3709,18 @@ class MainActivity : Activity() {
         val shift = aniSkipShift(first, info.optString("number").toIntOrNull(), count)
         val title = info.optString("title")
         val mal = info.optString("mal").toIntOrNull()?.takeIf { it > 0 }
-        if (mal != null) return updateShows { withMal(it, key, mal, title.ifBlank { null }, shift) }
+        if (mal != null) {
+            updateShows { withMal(it, key, mal, title.ifBlank { null }, shift) }
+            return coverFromMal(key)
+        }
         val aniList = info.optString("anilist").toIntOrNull()?.takeIf { it > 0 }
         thread {
             val match = aniList?.let { AniSkipClient.byAniList(it) }
                 ?: title.takeIf { it.isNotBlank() }?.let { t -> AniSkipClient.search(t)?.let { sureMatch(it, t, count) } }
-            if (match != null) runOnUiThread { updateShows { withMal(it, key, match.malId, match.title, suggestShift(title, first, count, match.episodes)) } }
+            if (match != null) runOnUiThread {
+                updateShows { withMal(it, key, match.malId, match.title, suggestShift(title, first, count, match.episodes)) }
+                coverFromMal(key)
+            }
         }
     }
 
@@ -3312,6 +3753,7 @@ class MainActivity : Activity() {
                             // Parte 2 su un sito, stagione intera su MyAnimeList: da che episodio si parte (lo propone l'app)
                             val shift = suggestShift(show.title, show.siteFirst, show.count, found[i].episodes)
                             updateShows { withShift(withMal(it, show.key, found[i].malId, found[i].title), show.key, shift) }
+                            coverFromMal(show.key, replace = found[i].malId != show.malId, asked = true)
                             val chosen = loadShows().firstOrNull { it.key == show.key }
                             if (chosen != null && (shift != 0 || isSecondPart(show.title))) return@choiceSheet askShift(chosen)
                         }
@@ -3555,17 +3997,18 @@ class MainActivity : Activity() {
     // accensione, e lo si può condividere. La Fire TV è all'ultimo IP ADB che ha funzionato o a quello di Kodi.
     private fun showKodiLog() {
         val ip = prefs.getString("adbHost", null) ?: adbHost(prefs.getString("host", "").orEmpty())
+        if (!usesAdb(device())) return notice(tr("Log di Kodi", "Kodi log"), tr("Il log si legge via ADB, che c'è solo su Fire TV e Android TV: su questo dispositivo aprilo da Kodi.", "The log is read over ADB, which only Fire TV and Android TV have: on this device open it from Kodi."))
         if (ip.isBlank()) return notice(tr("Log di Kodi", "Kodi log"), tr("Prima scegli Kodi o accendi la TV con il pulsante di accensione.", "First choose Kodi or turn on the TV with the power button."))
         toast(tr("Leggo il log di Kodi…", "Reading the Kodi log…"))
         thread {
             val log = try {
                 adbShell(ip, adbKeys(), ADB_KEY_NAME, KODI_LOG, onConfirm = {
                     runOnUiThread {
-                        notice(tr("Conferma sulla TV", "Confirm on the TV"), tr("La Fire TV chiede se consentire il debug da questo telefono: spunta \"Consenti sempre da questo computer\" e premi OK.", "The Fire TV asks whether to allow debugging from this phone: tick \"Always allow from this computer\" and press OK."))
+                        notice(tr("Conferma sulla TV", "Confirm on the TV"), tr("La TV chiede se consentire il debug da questo telefono: spunta \"Consenti sempre da questo computer\" e premi OK.", "The TV asks whether to allow debugging from this phone: tick \"Always allow from this computer\" and press OK."))
                     }
                 })
             } catch (e: Exception) {
-                runOnUiThread { notice(tr("Log di Kodi non leggibile", "Can't read the Kodi log"), tr("Non risponde a $ip (${e.message}).\n\n$NO_ADB_HELP", "No answer at $ip (${e.message}).\n\n$NO_ADB_HELP")) }
+                runOnUiThread { notice(tr("Log di Kodi non leggibile", "Can't read the Kodi log"), tr("Non risponde a $ip (${e.message}).\n\n${noAdbHelp(device())}", "No answer at $ip (${e.message}).\n\n${noAdbHelp(device())}")) }
                 return@thread
             }
             runOnUiThread {
@@ -3578,6 +4021,213 @@ class MainActivity : Activity() {
                     }
                     .setNegativeButton(tr("Chiudi", "Close"), null)
                     .show()
+            }
+        }
+    }
+
+    // Controllo dell'impianto (#179): i passi di SetupCheck.kt uno dopo l'altro, ognuno con ✓/!/✗ e il consiglio,
+    // mentre arrivano. Kodi riceve una notifica di prova con un'immagine dal telefono (relayStep), la ricerca in rete
+    // dura 3 secondi e il debug ADB si guarda solo dalla porta, senza collegarsi: la TV non chiede niente.
+    private fun showSetupCheck() {
+        val list = section().apply { setPadding(dp(16), 0, dp(16), dp(8)) }
+        val status = TextView(this).apply {
+            textSize = 15f
+            setTextColor(sys(R.color.system_neutral1_900, R.color.system_neutral1_50))
+            text = tr("Controllo…", "Checking…")
+        }
+        val spinner = ProgressBar(this).apply { isIndeterminate = true }
+        list.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(4), dp(8), dp(8))
+            addView(spinner, LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginEnd = dp(12) })
+            addView(status, LinearLayout.LayoutParams(0, -2, 1f))
+        })
+        lateinit var dialog: Dialog
+        dialog = sheet(tr("Controllo dell'impianto", "Setup check"), list,
+            tr("Ricontrolla", "Check again") to { showSetupCheck() },
+            tr("Chiudi", "Close") to {})
+
+        val host = prefs.getString("host", "").orEmpty()
+        val network = currentNetwork()
+        val login = if (host.isBlank()) null else savedLogin(host, network)
+        val cm = getSystemService(ConnectivityManager::class.java)
+        val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+        val wifi = caps != null && (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
+        val vpn = caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+        val local = localAddress()
+        val phoneIp = local?.first?.takeIf { wifi }
+        val steps = mutableListOf<CheckStep>()
+
+        fun show(step: CheckStep) {
+            steps += step
+            runOnUiThread { if (dialog.isShowing) list.addView(setupStepRow(step, dialog)) }
+        }
+
+        fun progress(text: String) = runOnUiThread { status.text = text }
+
+        thread {
+            show(wifiStep(wifi, vpn, local?.first))
+            show(kodiChosenStep(host, phoneIp, local?.second ?: 24))
+            var kodiReady = false
+            if (host.isNotBlank()) {
+                progress(tr("Parlo con Kodi…", "Talking to Kodi…"))
+                val kodi = Kodi(host, login?.let { (user, password) -> "$user:$password" }.orEmpty())
+                val kodiResult = kodiSteps(kodi, login != null)
+                kodiResult.forEach(::show)
+                kodiReady = kodiResult.size > 1 && kodiResult.take(2).all { it.verdict == Verdict.OK }
+                if (kodiReady) {
+                    progress(tr("Kodi prova a leggere un file dal telefono…", "Kodi is trying to read a file from the phone…"))
+                    val relay = Relay()
+                    try {
+                        show(relayStep(kodi, relay, phoneIp))
+                    } finally {
+                        relay.close()
+                    }
+                } else {
+                    show(CheckStep(tr("Kodi legge i file del telefono", "Kodi reads files from the phone"), Verdict.SKIP,
+                        tr("Si prova quando Kodi risponde.", "Tried once Kodi answers.")))
+                }
+            }
+            progress(tr("Cerco Kodi in rete…", "Looking for Kodi on the network…"))
+            val searched = CountDownLatch(1)
+            var found = emptyList<String>()
+            runOnUiThread { discoverKodi { found = it; searched.countDown() } }
+            searched.await(10, TimeUnit.SECONDS)
+            show(announceStep(host, found.filter { it !in otherKodis().map { k -> k.host } }))
+            // Su un PC, un Raspberry o una Xbox l'ADB non c'è: il passo non serve
+            if (usesAdb(device())) {
+                val adbIp = prefs.getString("adbHost", null) ?: ipv4Of(host)
+                if (adbIp != null) progress(tr("Guardo il debug ADB della TV…", "Checking the TV's ADB debugging…"))
+                show(adbStep(adbIp, adbIp != null && findAdb(listOf(adbIp), timeout = 1500).isNotEmpty()))
+            }
+            runOnUiThread {
+                spinner.visibility = View.GONE
+                status.text = checkSummary(steps)
+                status.typeface = Typeface.DEFAULT_BOLD
+            }
+        }
+    }
+
+    // Un passo del controllo: icona dell'esito, nome, cosa si è visto e, se non va, il consiglio con il pulsante che aiuta
+    private fun setupStepRow(step: CheckStep, dialog: Dialog): View {
+        val (iconId, color) = when (step.verdict) {
+            Verdict.OK -> it.franc.casttokodi.R.drawable.ic_check to sys(R.color.system_accent1_600, R.color.system_accent1_200)
+            Verdict.WARN -> it.franc.casttokodi.R.drawable.ic_warning to sys(R.color.system_accent3_600, R.color.system_accent3_200)
+            Verdict.FAIL -> it.franc.casttokodi.R.drawable.ic_close to errorColor()
+            Verdict.SKIP -> it.franc.casttokodi.R.drawable.ic_more to sys(R.color.system_neutral2_500, R.color.system_neutral2_400)
+        }
+        val badge = ImageView(this).apply {
+            setImageDrawable(icon(iconId, color, 22))
+            scaleType = ImageView.ScaleType.CENTER
+        }
+        fun text(value: String, size: Float, strong: Boolean) = homeText(value, size, bold = false).apply {
+            maxLines = Int.MAX_VALUE
+            ellipsize = null
+            if (strong) setTextColor(sys(R.color.system_neutral1_900, R.color.system_neutral1_50))
+        }
+        val texts = section(text(step.title, 16f, strong = true), text(step.detail, 13f, strong = false))
+        if (step.advice.isNotBlank()) texts.addView(text(step.advice, 14f, strong = true).apply { setPadding(0, dp(4), 0, 0) })
+        val fixLabel = when (step.fix) {
+            Fix.WIFI_SETTINGS -> tr("Apri il Wi-Fi", "Open Wi-Fi")
+            Fix.KODI_ADDRESS -> tr("Cambia Kodi", "Change Kodi")
+            Fix.USE_FOUND_KODI -> tr("Usa ${step.found}", "Use ${step.found}")
+            null -> null
+        }
+        if (fixLabel != null) {
+            texts.addView(Button(this).apply {
+                text = fixLabel
+                isAllCaps = false
+                stateListAnimator = null
+                background = rounded(sys(R.color.system_accent2_100, R.color.system_accent2_700), 18)
+                setTextColor(sys(R.color.system_accent2_900, R.color.system_accent2_100))
+                setPadding(dp(16), 0, dp(16), 0)
+                setOnClickListener {
+                    when (step.fix) {
+                        Fix.WIFI_SETTINGS -> startActivity(Intent(Settings.Panel.ACTION_WIFI))
+                        Fix.KODI_ADDRESS -> { dialog.dismiss(); askKodiAddress() }
+                        Fix.USE_FOUND_KODI -> {
+                            val to = step.found ?: return@setOnClickListener
+                            val old = prefs.getString("host", "").orEmpty()
+                            val name = kodiNames[to].orEmpty()
+                            if (old.isNotBlank()) saveLogins(moveLogin(loadLogins(), old, to, name, currentNetwork()))
+                            prefs.edit().putString("host", to).putString("name", name).putBoolean("manual", false).apply()
+                            toast(tr("Kodi a $to", "Kodi at $to"))
+                            dialog.dismiss()
+                            showSetupCheck()
+                        }
+                        null -> {}
+                    }
+                }
+            }, LinearLayout.LayoutParams(-2, dp(36)).apply { topMargin = dp(8) })
+        }
+        return LinearLayout(this).apply {
+            setPadding(dp(8), dp(10), dp(8), dp(10))
+            addView(badge, LinearLayout.LayoutParams(dp(32), dp(32)))
+            addView(texts, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(12) })
+        }
+    }
+
+    // Riga di Segnala un problema nelle Impostazioni: quanti errori ci sono nel diario
+    private fun problemLabel(): String {
+        return when (val count = logCount(ErrorLog.read())) {
+            0 -> tr("Nessun errore registrato", "No errors recorded")
+            1 -> tr("1 errore registrato: condividilo con il log di Kodi", "1 error recorded: share it with the Kodi log")
+            else -> tr("$count errori registrati: condividili con il log di Kodi", "$count errors recorded: share them with the Kodi log")
+        }
+    }
+
+    // Dopo una chiusura improvvisa, al primo avvio dopo: la si può segnalare subito
+    private fun offerCrashReport() {
+        if (!ErrorLog.takeCrash()) return
+        AlertDialog.Builder(this)
+            .setTitle(tr("L'app si è chiusa da sola", "The app closed by itself"))
+            .setMessage(tr("L'ultima volta Couch Cast si è chiuso all'improvviso. Il motivo è nel diario degli errori: condividilo per farlo correggere.", "Last time Couch Cast closed unexpectedly. The reason is in the error log: share it to get it fixed."))
+            .setPositiveButton(tr("Segnala", "Report")) { _, _ -> showProblemReport() }
+            .setNegativeButton(tr("Chiudi", "Close"), null)
+            .show()
+    }
+
+    // Segnala un problema: il diario degli errori dell'app e, se la Fire TV risponde in ADB, il log di Kodi, in un
+    // testo solo da condividere. Password, cookie e token dei video li toglie scrubLog.
+    private fun showProblemReport() {
+        val log = ErrorLog.read()
+        AlertDialog.Builder(this)
+            .setTitle(tr("Segnala un problema", "Report a problem"))
+            .setMessage(log.trim().ifEmpty { tr("Nessun errore registrato.", "No errors recorded.") } + "\n\n" +
+                tr("Condividi aggiunge il log di Kodi, se la Fire TV risponde. Password, cookie e token dei link dei video non ci sono.", "Share adds the Kodi log, if the Fire TV answers. Passwords, cookies and the tokens in video links are left out."))
+            .setPositiveButton(tr("Condividi", "Share")) { _, _ -> shareProblemReport(log) }
+            .setNeutralButton(tr("Svuota", "Clear")) { _, _ ->
+                ErrorLog.clear()
+                toast(tr("Diario degli errori svuotato", "Error log cleared"))
+            }
+            .setNegativeButton(tr("Chiudi", "Close"), null)
+            .show()
+    }
+
+    private fun shareProblemReport(log: String) {
+        val ip = prefs.getString("adbHost", null) ?: adbHost(prefs.getString("host", "").orEmpty())
+        toast(tr("Preparo la segnalazione…", "Preparing the report…"))
+        thread {
+            var problem: String? = null
+            val kodiLog = if (ip.isBlank()) {
+                problem = tr("Kodi non ancora scelto", "Kodi not chosen yet")
+                null
+            } else if (!usesAdb(device())) {
+                problem = tr("Kodi su un ${deviceLabel(DeviceKind.OTHER).lowercase()}: il log non si legge dal telefono", "Kodi on an ${deviceLabel(DeviceKind.OTHER).lowercase()}: the log can't be read from the phone")
+                null
+            } else try {
+                // Niente avviso "Conferma sulla TV" qui: se la Fire TV chiede il consenso, il log si legge dalla riga Log di Kodi
+                adbShell(ip, adbKeys(), ADB_KEY_NAME, KODI_LOG, onConfirm = {}, confirmTimeout = 5000)
+            } catch (e: Exception) {
+                problem = tr("la TV non risponde a $ip: ${e.message ?: e.javaClass.simpleName}", "the TV doesn't answer at $ip: ${e.message ?: e.javaClass.simpleName}")
+                null
+            }
+            val report = problemReport(installedVersion(), Build.VERSION.SDK_INT, log, kodiLog, problem)
+            runOnUiThread {
+                val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                    .putExtra(Intent.EXTRA_SUBJECT, tr("Couch Cast: segnalazione", "Couch Cast: problem report"))
+                    .putExtra(Intent.EXTRA_TEXT, report)
+                startActivity(Intent.createChooser(send, tr("Condividi la segnalazione", "Share the report")))
             }
         }
     }
@@ -3795,9 +4445,9 @@ class MainActivity : Activity() {
         prefs.edit().putString("timerAction", action.id).apply()
         toast(tr("Avvio il timer…", "Starting the timer…"))
         thread {
-            val onTv = ip.isNotBlank() && runCatching {
+            val onTv = ip.isNotBlank() && usesAdb(device()) && runCatching {
                 adbShell(ip, adbKeys(), ADB_KEY_NAME, timerCommand(seconds, action, token), onConfirm = {
-                    runOnUiThread { notice(tr("Conferma sulla TV", "Confirm on the TV"), tr("La Fire TV chiede se consentire il debug da questo telefono: spunta \"Consenti sempre da questo computer\" e premi OK.", "The Fire TV asks whether to allow debugging from this phone: tick \"Always allow from this computer\" and press OK.")) }
+                    runOnUiThread { notice(tr("Conferma sulla TV", "Confirm on the TV"), tr("La TV chiede se consentire il debug da questo telefono: spunta \"Consenti sempre da questo computer\" e premi OK.", "The TV asks whether to allow debugging from this phone: tick \"Always allow from this computer\" and press OK.")) }
                 })
             }.isSuccess
             runOnUiThread {
@@ -3985,7 +4635,7 @@ class MainActivity : Activity() {
             try {
                 writeBackupTo(uri, parts)
             } catch (e: Exception) {
-                runOnUiThread { notice(tr("Backup non salvato", "Backup not saved"), tr("Non riesco a scrivere il file (${e.message ?: e.javaClass.simpleName}). Prova a sceglierne un altro, per esempio in Download.", "Can't write the file (${e.message ?: e.javaClass.simpleName}). Try another one, for example in Downloads.")) }
+                runOnUiThread { notice(tr("Backup non salvato", "Backup not saved"), tr("Non riesco a scrivere il file (${e.message ?: e.javaClass.simpleName}). Prova a sceglierne un altro, per esempio in Download.", "Can't write the file (${e.message ?: e.javaClass.simpleName}). Try another one, for example in Downloads."), e) }
                 return@thread
             }
             forgetAutoBackup(keep = if (weekly) uri else null)
@@ -4039,7 +4689,7 @@ class MainActivity : Activity() {
             val backup = try {
                 (contentResolver.openInputStream(uri) ?: throw IOException(tr("Non riesco ad aprire il file", "Can't open the file"))).use { readBackup(it) }
             } catch (e: Exception) {
-                runOnUiThread { notice(tr("Ripristino non riuscito", "Restore failed"), tr("${e.message ?: "Il file non si legge"}.\n\nScegli un file salvato da Couch Cast con Salva un backup.", "${e.message ?: "The file can't be read"}.\n\nChoose a file saved by Couch Cast with Save a backup.")) }
+                runOnUiThread { notice(tr("Ripristino non riuscito", "Restore failed"), tr("${e.message ?: "Il file non si legge"}.\n\nScegli un file salvato da Couch Cast con Salva un backup.", "${e.message ?: "The file can't be read"}.\n\nChoose a file saved by Couch Cast with Save a backup."), e) }
                 return@thread
             }
             runOnUiThread { showRestore(backup, name) }
@@ -4142,6 +4792,9 @@ class MainActivity : Activity() {
         prefs.edit().putString("shows", showsToJson(list)).apply()
         KodiWidget.showsChanged(this)
         publishShortcuts()
+        // Episodi nuovi: il controllo giornaliero parte con la prima serie, e la prima volta si chiede il permesso
+        NewEpisodeJob.schedule(this)
+        askNotifications(asked = false)
     }
 
     private fun updateShows(change: (List<Show>) -> List<Show>?) {
@@ -4191,8 +4844,10 @@ class MainActivity : Activity() {
         if (series != null && page == web.url) {
             web.evaluateJavascript(EPISODE_INFO_JS) { result ->
                 val info = runCatching { JSONObject(JSONTokener(result).nextValue() as String) }.getOrNull()
+                // #174: senza player, numero o embed_url il sito è cambiato: lo si dice e il diario dice cosa c'era
+                episodeInfoProblem(info)?.let { problem -> if (web.url == page) checkSiteChange(web, page!!, if (problem == "embed") resumeFeature() else watchingFeature(), problem) }
                 if (info == null || info.has("error")) {
-                    if (!hasCover) toast(tr("Copertina: pagina non letta (${info?.optString("error") ?: result.take(40)})", "Cover: page not read (${info?.optString("error") ?: result.take(40)})"))
+                    if (!hasCover) coverFromMal(episode.key, tr("Copertina: pagina non letta (${info?.optString("error") ?: result.take(40)})", "Cover: page not read (${info?.optString("error") ?: result.take(40)})"))
                     return@evaluateJavascript
                 }
                 val next = info.optJSONObject("next")?.let { Episode(null, it.optString("number").toIntOrNull(), "$series/${it.optString("id")}") }
@@ -4206,15 +4861,15 @@ class MainActivity : Activity() {
                 if (!hasCover) {
                     val image = info.optString("image")
                     // 2.2.3: sul sito vero la copertina non arrivava. Finché non è chiaro perché, l'app lo dice
-                    if (image.isBlank()) toast(tr("Copertina: la pagina non la indica", "Cover: the page doesn't name one")) else fetchCover(episode.key, image, page!!)
+                    if (image.isBlank()) coverFromMal(episode.key, tr("Copertina: la pagina non la indica", "Cover: the page doesn't name one")) else fetchCover(episode.key, image, page!!)
                 }
             }
         } else if (page != null && page == web.url && !hasCover) {
             web.evaluateJavascript(PAGE_IMAGE_JS) { result ->
                 val image = runCatching { JSONTokener(result).nextValue() as String }.getOrNull()
-                if (!image.isNullOrBlank()) fetchCover(episode.key, image, page)
+                if (!image.isNullOrBlank()) fetchCover(episode.key, image, page) else coverFromMal(episode.key)
             }
-        }
+        } else if (!hasCover) coverFromMal(episode.key)
         // Un fotogramma per ogni episodio, grande quanto la scheda; se non arriva resta l'anteprima piccola dell'elenco
         // dei video, se c'è, o la copertina della serie (con VixCloud non sempre si riesce: il video è protetto)
         if (video == null) return
@@ -4248,7 +4903,7 @@ class MainActivity : Activity() {
     // Il fotogramma va all'episodio e, se la serie non ha una copertina del sito, anche alla serie
     private fun setFrame(key: String, file: String, name: String) = updateShows { shows ->
         val withEpisode = withEpisodeImage(shows, file, name) ?: shows
-        if (withEpisode.firstOrNull { it.key == key }?.image?.startsWith(COVER_PREFIX) == true) withEpisode
+        if (withEpisode.firstOrNull { it.key == key }?.image.let { isCover(it) }) withEpisode
         else withDetails(withEpisode, key, image = name)
     }
 
@@ -4268,11 +4923,47 @@ class MainActivity : Activity() {
                 if (conn.responseCode != 200) throw IOException("HTTP ${conn.responseCode}")
                 conn.inputStream.use { BitmapFactory.decodeStream(it) } ?: throw IOException(tr("formato non letto (${conn.contentType})", "format not readable (${conn.contentType})"))
             } catch (e: Exception) {
-                runOnUiThread { toast(tr("Copertina non scaricata: ${e.message ?: e.javaClass.simpleName} · ${Uri.parse(url).host}", "Cover not downloaded: ${e.message ?: e.javaClass.simpleName} · ${Uri.parse(url).host}")) }
+                runOnUiThread { coverFromMal(key, tr("Copertina non scaricata: ${e.message ?: e.javaClass.simpleName} · ${Uri.parse(url).host}", "Cover not downloaded: ${e.message ?: e.javaClass.simpleName} · ${Uri.parse(url).host}")) }
                 return@thread
             }
             val name = saveFrame(key, picture, COVER_PREFIX)
             runOnUiThread { updateShows { withDetails(it, key, image = name) } }
+        }
+    }
+
+    private fun isCover(image: String?) = image != null && (image.startsWith(COVER_PREFIX) || image.startsWith(MAL_COVER_PREFIX))
+
+    // Copertina da MyAnimeList (richiesta di Pippo, 2026-11-09), con l'id già trovato per AniSkip: quando il sito non la
+    // indica o non si scarica, e per i siti che non ne hanno. Quella del sito resta la prima scelta (è larga come la
+    // scheda; quella di MyAnimeList è un poster in verticale) e la sostituisce se arriva dopo. siteError: l'avviso del
+    // sito, mostrato solo se neanche MyAnimeList la dà. replace: serie cambiata nel pannello, via la copertina vecchia.
+    // Con Salta sigla in manuale l'app non chiede niente in rete da sola (come per AniSkip), solo se la serie si sceglie
+    // a mano (asked)
+    private fun coverFromMal(key: String, siteError: String? = null, replace: Boolean = false, asked: Boolean = false) {
+        val show = loadShows().firstOrNull { it.key == key } ?: return
+        val image = show.image
+        if (image?.startsWith(COVER_PREFIX) == true || (image?.startsWith(MAL_COVER_PREFIX) == true && !replace)) return
+        val mal = show.malId?.takeIf { it != NO_MAL && (asked || (show.skipAuto ?: KodiAccess.aniSkipOn(prefs))) }
+            ?: return run { siteError?.let { toast(it) } }
+        thread {
+            val picture = AniSkipClient.malCover(mal)?.let { url ->
+                runCatching {
+                    val conn = URL(url).openConnection() as HttpURLConnection
+                    conn.connectTimeout = 10_000
+                    conn.readTimeout = 10_000
+                    try { if (conn.responseCode == 200) conn.inputStream.use { BitmapFactory.decodeStream(it) } else null } finally { conn.disconnect() }
+                }.getOrNull()
+            }
+            if (picture == null) return@thread run { siteError?.let { runOnUiThread { toast(it) } } }
+            val name = saveFrame(key, picture, MAL_COVER_PREFIX)
+            runOnUiThread {
+                updateShows { shows ->
+                    val now = shows.firstOrNull { it.key == key }
+                    // Intanto è arrivata quella del sito, o la serie è cambiata di nuovo
+                    if (now == null || now.malId != mal || now.image?.startsWith(COVER_PREFIX) == true) null
+                    else withDetails(shows, key, image = name)
+                }
+            }
         }
     }
 
@@ -4630,7 +5321,15 @@ class MainActivity : Activity() {
             setting(it.franc.casttokodi.R.drawable.ic_skip_intro, tr("Episodi su MyAnimeList", "Episodes on MyAnimeList"), shiftLabel(shiftNumber, show.episodeShift)) { askShift(show) }
         }
         setting(it.franc.casttokodi.R.drawable.ic_history, tr("Riprendi", "Resume"), rewindLabel(show.rewind)) { chooseRewind(show) }
-        if (isAnimeUnityEpisode(host, show.current.path)) {
+        if (episodeSource(host, show.current.path) != null && !show.finished) {
+            val general = NewEpisodeJob.generalOn(this)
+            setting(it.franc.casttokodi.R.drawable.ic_notifications, tr("Episodi nuovi", "New episodes"), when (show.newEpisodes) {
+                null -> tr("Come nelle Impostazioni: ", "As in Settings: ") + if (general) tr("avvisa", "notifies") else tr("spento", "off")
+                true -> tr("Avvisa quando esce l'episodio dopo", "Notifies when the next episode is out")
+                false -> tr("Spento", "Off")
+            }) { chooseNewEpisodes(show) }
+        }
+        if (autoQueuesNext(host, show.current.path)) {
             val general = prefs.getInt("autoNext", DEFAULT_AUTO_NEXT)
             setting(it.franc.casttokodi.R.drawable.ic_queue, tr("Episodi successivi", "Next episodes"),
                 show.autoNext?.let { autoNextLabel(it) } ?: tr("Come nelle Impostazioni: ${autoNextLabel(general).replaceFirstChar { it.lowercase() }}", "As in Settings: ${autoNextLabel(general).replaceFirstChar { it.lowercase() }}")) {
@@ -4731,75 +5430,56 @@ class MainActivity : Activity() {
         val name = "${show.title} Episodio ${target.number}" // non tradurre: come i nomi del sito
         val userAgent = web.settings.userAgentString
         toast(tr("Preparo l'episodio ${target.number} per Kodi…", "Getting episode ${target.number} ready for Kodi…"))
+        if (isAnimeSaturn(Uri.parse(url).host)) {
+            return saturnStream(url, userAgent, onMissing = {
+                toast(tr("L'episodio ${target.number} non c'è ancora sul sito", "Episode ${target.number} isn't on the site yet"))
+            }, onFail = { hidden, lastPage, error ->
+                val finish = { changed: Boolean ->
+                    web.post { hidden.destroy() }
+                    if (!changed) {
+                        toast(tr("Non riesco a mandarlo da qui: avvia il player e premi Manda a Kodi", "Can't send it from here: start the player and tap Send to Kodi"))
+                        ErrorLog.record(tr("Riprendi su Kodi non riuscito", "Resume on Kodi failed"), siteChangedDetail(resumeFeature(), lastPage, error ?: "timeout", null))
+                    }
+                    open(url)
+                }
+                if (error == null) finish(false) else checkSiteChange(hidden, lastPage, resumeFeature(), error, finish)
+            }) { stream, referer, episodePage ->
+                rememberSite(Uri.parse(episodePage).host)
+                sendToKodi(Video(stream, referer, name, true), queued = false, page = episodePage, name = name)
+            }
+        }
         val hidden = WebView(this)
         hidden.settings.javaScriptEnabled = true
         hidden.settings.domStorageEnabled = true
         hidden.settings.userAgentString = userAgent
-        // AnimeSaturn: il player dentro l'iframe chiede il video da solo, anche senza un tocco
-        hidden.settings.mediaPlaybackRequiresUserGesture = false
         var done = false
+        // L'ultimo errore dello script nella pagina caricata (lastPage): allo scadere del tempo dice se il sito è cambiato (#174)
+        var lastError: String? = null
+        var lastPage = url
         fun giveUp() {
             if (done) return
             done = true
-            web.post { hidden.destroy() }
-            toast(tr("Non riesco a mandarlo da qui: avvia il player e premi Manda a Kodi", "Can't send it from here: start the player and tap Send to Kodi"))
-            open(url)
-        }
-        // AnimeSaturn: dalla pagina dell'episodio il link del video con SATURN_STREAM_JS, che legge la pagina del player.
-        // Se la può leggere solo aprendola, la si apre in questo WebView (al massimo due volte: anche il player di
-        // riserva, &s=alt). Senza risultato si aspetta (Cloudflare, episodio che non c'è) fino al tempo massimo.
-        // Con il player in un iframe su un altro dominio il link si prende quando il player lo chiede (caught)
-        var episodePage = url
-        var hops = 0
-        fun caught(stream: String, referer: String) {
-            if (done) return
-            done = true
-            web.post { hidden.destroy() }
-            rememberSite(Uri.parse(episodePage).host)
-            sendToKodi(Video(stream, referer, name, true), queued = false, page = episodePage, name = name)
-        }
-        fun saturn(view: WebView, loaded: String) {
-            if (!Uri.parse(loaded).path.orEmpty().startsWith("/watch")) episodePage = loaded
-            view.evaluateJavascript(SATURN_STREAM_JS) { result ->
-                if (done) return@evaluateJavascript
-                val info = runCatching { JSONObject(JSONTokener(result).nextValue() as String) }.getOrNull() ?: return@evaluateJavascript
-                if (info.optBoolean("missing")) {
-                    done = true
-                    web.post { hidden.destroy() }
-                    return@evaluateJavascript toast(tr("L'episodio ${target.number} non c'è ancora sul sito", "Episode ${target.number} isn't on the site yet"))
-                }
-                val stream = info.optString("stream").takeIf { it.startsWith("http") }
-                val watch = info.optString("watch").takeIf { it.startsWith("http") }
-                if (stream == null) {
-                    if (watch != null && hops < 2) { hops++; view.loadUrl(watch) }
-                    return@evaluateJavascript
-                }
-                done = true
+            val error = lastError
+            val finish = { changed: Boolean ->
                 web.post { hidden.destroy() }
-                rememberSite(Uri.parse(episodePage).host)
-                sendToKodi(Video(stream, watch ?: loaded, name, true), queued = false, page = episodePage, name = name)
+                if (!changed) {
+                    toast(tr("Non riesco a mandarlo da qui: avvia il player e premi Manda a Kodi", "Can't send it from here: start the player and tap Send to Kodi"))
+                    ErrorLog.record(tr("Riprendi su Kodi non riuscito", "Resume on Kodi failed"), siteChangedDetail(resumeFeature(), lastPage, error ?: "timeout", null))
+                }
+                open(url)
             }
+            if (error == null) finish(false) else checkSiteChange(hidden, lastPage, resumeFeature(), error, finish)
         }
         hidden.webViewClient = object : WebViewClient() {
             // Solo i redirect HTTP (il sito che cambia dominio): i salti fatti da JS (pubblicità) no
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = !request.isRedirect
 
-            // Su un thread di background, anche per gli iframe: il primo video che non è pubblicità
-            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                if (!isAnimeSaturn(Uri.parse(episodePage).host) || !isVideoPath(request.url.path)) return null
-                val video = request.url.toString()
-                val referer = request.requestHeaders["Referer"] ?: episodePage
-                if (videoFor(video, referer, request.url.host, request.url.path, request.url.encodedQuery) != null) {
-                    runOnUiThread { caught(video, referer) }
-                }
-                return if (request.method == "GET" && isHlsPath(request.url.path)) capturePlaylist(request) else null
-            }
-
             override fun onPageFinished(view: WebView, loaded: String) {
                 if (done) return
-                if (isAnimeSaturn(Uri.parse(loaded).host)) return saturn(view, loaded)
                 view.evaluateJavascript(EPISODE_INFO_JS) { result ->
                     val info = runCatching { JSONObject(JSONTokener(result).nextValue() as String) }.getOrNull()
+                    lastPage = loaded
+                    lastError = episodeInfoProblem(info)?.takeIf { it != "episode" }
                     // Senza player (la pagina di controllo di Cloudflare) si aspetta la pagina vera o il tempo massimo
                     val embed = info?.optString("embed")?.takeIf { it.startsWith("http") } ?: return@evaluateJavascript
                     if (done) return@evaluateJavascript
@@ -4807,9 +5487,9 @@ class MainActivity : Activity() {
                     web.post { hidden.destroy() }
                     rememberSite(Uri.parse(loaded).host)
                     findMal(show.key, info)
-                    resolveVixCloud(embed, userAgent, referer = loaded) { stream ->
+                    resolveVixCloud(embed, userAgent, referer = loaded, feature = resumeFeature()) { stream, changed ->
                         if (stream == null) {
-                            toast(tr("Non trovo il video dell'episodio: avvia il player e premi Manda a Kodi", "Can't find the episode's video: start the player and tap Send to Kodi"))
+                            if (!changed) toast(tr("Non trovo il video dell'episodio: avvia il player e premi Manda a Kodi", "Can't find the episode's video: start the player and tap Send to Kodi"))
                             open(loaded)
                         } else {
                             sendToKodi(Video(stream, embed, name, true), queued = false, page = loaded, name = name)
@@ -4820,6 +5500,90 @@ class MainActivity : Activity() {
         }
         hidden.loadUrl(url)
         web.postDelayed({ giveUp() }, 25_000)
+    }
+
+    // AnimeSaturn: il link del video di un episodio (url), senza aprirlo qui. La pagina si carica in un WebView invisibile
+    // (stessi cookie del sito, quindi anche Cloudflare già passato) e il link si legge con SATURN_STREAM_JS, che legge la
+    // pagina del player. Se la può leggere solo aprendola, la si apre in questo WebView (al massimo due volte: anche il
+    // player di riserva, &s=alt). Con il player in un iframe su un altro dominio il link si prende quando il player lo
+    // chiede (shouldInterceptRequest). Senza risultato si aspetta (Cloudflare) fino al tempo massimo.
+    // Usato da Riprendi su Kodi e dall'accodamento automatico (#183). Un solo esito, sul thread principale:
+    // onFound(link, Referer, pagina dell'episodio), onMissing (404: l'episodio non è ancora uscito) o
+    // onFail(WebView, ultima pagina, ultimo errore degli script): il WebView resta aperto per checkSiteChange e lo
+    // distrugge chi lo riceve
+    private fun saturnStream(
+        url: String, userAgent: String, onMissing: () -> Unit, onFail: (WebView, String, String?) -> Unit,
+        onFound: (stream: String, referer: String, episodePage: String) -> Unit,
+    ) {
+        val hidden = WebView(this)
+        hidden.settings.javaScriptEnabled = true
+        hidden.settings.domStorageEnabled = true
+        hidden.settings.userAgentString = userAgent
+        // Il player dentro l'iframe chiede il video da solo, anche senza un tocco
+        hidden.settings.mediaPlaybackRequiresUserGesture = false
+        var done = false
+        var lastError: String? = null
+        var lastPage = url
+        var episodePage = url
+        var hops = 0
+        fun found(stream: String, referer: String) {
+            if (done) return
+            done = true
+            web.post { hidden.destroy() }
+            onFound(stream, referer, episodePage)
+        }
+        fun read(view: WebView, loaded: String) {
+            if (!Uri.parse(loaded).path.orEmpty().startsWith("/watch")) episodePage = loaded
+            view.evaluateJavascript(SATURN_STREAM_JS) { result ->
+                if (done) return@evaluateJavascript
+                val info = runCatching { JSONObject(JSONTokener(result).nextValue() as String) }.getOrNull()
+                lastPage = loaded
+                lastError = when {
+                    info == null -> "script"
+                    info.optBoolean("frame") -> "frame"
+                    else -> info.optString("error").ifBlank { null }
+                }
+                if (info == null) return@evaluateJavascript
+                if (info.optBoolean("missing")) {
+                    done = true
+                    web.post { hidden.destroy() }
+                    return@evaluateJavascript onMissing()
+                }
+                val stream = info.optString("stream").takeIf { it.startsWith("http") }
+                val watch = info.optString("watch").takeIf { it.startsWith("http") }
+                if (stream == null) {
+                    if (watch != null && hops < 2) { hops++; view.loadUrl(watch) }
+                    return@evaluateJavascript
+                }
+                found(stream, watch ?: loaded)
+            }
+        }
+        hidden.webViewClient = object : WebViewClient() {
+            // Solo i redirect HTTP (il sito che cambia dominio): i salti fatti da JS (pubblicità) no
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = !request.isRedirect
+
+            // Su un thread di background, anche per gli iframe: il primo video che non è pubblicità
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                if (!isVideoPath(request.url.path)) return null
+                val video = request.url.toString()
+                val referer = request.requestHeaders["Referer"] ?: episodePage
+                if (videoFor(video, referer, request.url.host, request.url.path, request.url.encodedQuery) != null) {
+                    runOnUiThread { found(video, referer) }
+                }
+                return if (request.method == "GET" && isHlsPath(request.url.path)) capturePlaylist(request) else null
+            }
+
+            override fun onPageFinished(view: WebView, loaded: String) {
+                if (!done) read(view, loaded)
+            }
+        }
+        hidden.loadUrl(url)
+        web.postDelayed({
+            if (!done) {
+                done = true
+                onFail(hidden, lastPage, lastError)
+            }
+        }, 25_000)
     }
 
     // Avviso sotto la barra quando si apre dal sito (o da Google) una serie che si sta guardando, ma non l'episodio da
@@ -4896,9 +5660,10 @@ class MainActivity : Activity() {
         banner.visibility = View.VISIBLE
     }
 
-    private fun section(vararg views: View) = LinearLayout(this).apply {
+    // null = una riga che qui non serve (es. ⏻ su un dispositivo senza ADB)
+    private fun section(vararg views: View?) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        views.forEach { addView(it) }
+        views.forEach { if (it != null) addView(it) }
     }
 
     private fun label(text: String) = TextView(this).apply {
@@ -5171,8 +5936,10 @@ class MainActivity : Activity() {
 
     private fun attr(id: Int): Int = TypedValue().also { theme.resolveAttribute(id, it, true) }.resourceId
 
-    // Per i messaggi lunghi o importanti: un toast sparisce prima di averlo letto
-    private fun notice(title: String, message: String) {
+    // Per i messaggi lunghi o importanti: un toast sparisce prima di averlo letto. Finisce anche nel diario degli
+    // errori (con lo stack se c'è error), che Impostazioni → Segnala un problema condivide
+    private fun notice(title: String, message: String, error: Throwable? = null) {
+        ErrorLog.record(title, message, error)
         AlertDialog.Builder(this)
             .setTitle(title)
             .setMessage(message)

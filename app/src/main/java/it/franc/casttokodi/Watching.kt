@@ -105,6 +105,8 @@ data class Show(
     // fisso di intro), null = come in Impostazioni. siteFirst: il numero del primo episodio elencato dalla pagina
     val skipAuto: Boolean? = null,
     val siteFirst: Int? = null,
+    // Notifica quando esce l'episodio dopo (#175): true/false scelto nel pannello, null = come in Impostazioni
+    val newEpisodes: Boolean? = null,
 ) {
     // L'ultimo mandato o visto su Kodi
     val current: Episode get() = episodes.filter { it.seen > 0 }.maxByOrNull { it.seen } ?: episodes.last()
@@ -245,6 +247,7 @@ fun withSent(
         episodeShift = old?.episodeShift ?: 0,
         skipAuto = old?.skipAuto,
         siteFirst = old?.siteFirst,
+        newEpisodes = old?.newEpisodes,
     )
     return (listOf(show) + shows.filter { it.key != page.key }).take(MAX_SHOWS)
 }
@@ -392,6 +395,9 @@ fun withShowSubtitles(shows: List<Show>, key: String, language: String?): List<S
 // true se l'app sa mandare a Kodi questo episodio senza aprirne la pagina (resumeOnKodi): AnimeUnity e AnimeSaturn
 fun sendsWithoutPage(host: String?, path: String?): Boolean = isAnimeUnityEpisode(host, path) || isAnimeSaturnEpisode(host, path)
 
+// Le pagine da cui, dopo l'invio, l'app sa accodare da sola gli episodi successivi: gli stessi siti (#183)
+fun autoQueuesNext(host: String?, path: String?): Boolean = sendsWithoutPage(host, path)
+
 // ⏭ del telecomando con la coda finita: l'episodio dopo quello che Kodi sta riproducendo (file), se l'app lo conosce
 fun episodeAfter(show: Show, file: String?): Episode? {
     val key = file?.let { queueKey(it) } ?: return null
@@ -485,6 +491,7 @@ fun showsToJson(shows: List<Show>): String = JSONArray(shows.map { s ->
         .put("renamed", s.renamed).put("rewind", s.rewind).putOpt("autoNext", s.autoNext)
         .putOpt("subtitles", s.subtitles).putOpt("malId", s.malId).putOpt("malTitle", s.malTitle)
         .put("episodeShift", s.episodeShift).putOpt("skipAuto", s.skipAuto).putOpt("siteFirst", s.siteFirst)
+        .putOpt("newEpisodes", s.newEpisodes)
 }).toString()
 
 private fun episodeJson(e: Episode) = JSONObject().putOpt("season", e.season).putOpt("number", e.number).put("path", e.path)
@@ -516,6 +523,7 @@ fun showsFromJson(text: String?): List<Show> = try {
             episodeShift = o.optInt("episodeShift"),
             skipAuto = if (o.has("skipAuto")) o.getBoolean("skipAuto") else null,
             siteFirst = if (o.has("siteFirst")) o.getInt("siteFirst") else null,
+            newEpisodes = if (o.has("newEpisodes")) o.getBoolean("newEpisodes") else null,
         )
     }
 } catch (e: Exception) {

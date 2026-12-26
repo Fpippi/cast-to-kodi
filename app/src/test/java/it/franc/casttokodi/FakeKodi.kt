@@ -6,6 +6,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLDecoder
 import java.util.Base64
+import kotlin.concurrent.thread
 
 // Un Kodi finto in rete locale: risponde al JSON-RPC come Kodi (le chiamate che usa l'app) e tiene la sua playlist
 // video, il video in corso e la posizione. Serve ai test di invio e coda senza una Fire TV.
@@ -42,6 +43,11 @@ class FakeKodi(private val login: String? = null) : AutoCloseable {
     var failing = 0
     // I prossimi n Player.Seek rispondono OK ma il video resta dov'è, come Kodi che salta mentre apre ancora il video
     var ignoredSeeks = 0
+    // Versione che Kodi dice di essere (Application.GetProperties) e se scarica l'icona di una notifica
+    var major = 21
+    var fetchesImages = true
+    // Le icone delle notifiche (GUI.ShowNotification), come le ha ricevute
+    val notifications = mutableListOf<String>()
 
     private val server = TinyHttp { serve(it) }
 
@@ -152,7 +158,16 @@ class FakeKodi(private val login: String? = null) : AutoCloseable {
             }
             "OK"
         }
+        "JSONRPC.Ping" -> "pong"
         "Application.GetProperties" -> JSONObject().put("volume", volume).put("muted", muted)
+            .put("name", "Kodi").put("version", JSONObject().put("major", major).put("minor", 1).put("revision", "").put("tag", "stable"))
+        "GUI.ShowNotification" -> {
+            val image = params.optString("image")
+            notifications += image
+            // Come Kodi: l'icona la scarica la GUI per conto suo, dopo aver risposto
+            if (fetchesImages && image.startsWith("http")) thread(isDaemon = true) { runCatching { fetch(image) } }
+            "OK"
+        }
         "Application.SetVolume" -> {
             volume = when (val wanted = params.get("volume")) {
                 "increment" -> volume + 10

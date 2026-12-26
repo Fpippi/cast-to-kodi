@@ -7,6 +7,34 @@ elenco diventa la descrizione della release. Prima della PR `develop` → `main`
 - **Y** (1.0.0 → 1.1.0) per le funzioni nuove;
 - **Z** (1.0.0 → 1.0.1) per le correzioni.
 
+## 2.7.0
+
+- **Fire TV o altro dispositivo**: al primo avvio l'app chiede su cosa gira Kodi (Fire TV, Android TV o Google TV,
+  oppure PC, Raspberry Pi, Xbox…) e adatta le spiegazioni. Su un altro dispositivo spariscono le funzioni che passano
+  dal debug ADB (accensione della TV, log di Kodi, timer che spegne la TV). Si cambia in *⋮ → Impostazioni →
+  Dispositivo*; chi aveva già l'app resta su Fire TV.
+- **Più Kodi in casa**: in *⋮ → Impostazioni → Aggiungi un altro Kodi* ne salvi più di uno, ognuno con il suo nome
+  ("Salotto", "Camera") e le sue credenziali. Tenendo premuta la barra di Kodi in fondo (o il riquadro di Kodi nella
+  pagina iniziale) scegli a quale mandare i video; *Cerca in rete* aggiunge con un tocco quelli che si annunciano.
+- **Episodio nuovo**: una volta al giorno, col Wi-Fi, l'app guarda se è uscito l'episodio dopo delle serie che segui sui
+  siti di anime che conosce e manda una notifica con *Manda a Kodi* e *Apri*. Si sceglie in *⋮ → Impostazioni →
+  Avvisami degli episodi nuovi* e per ogni serie nel suo pannello.
+- **Episodi successivi automatici anche sui siti con pagine `-ep-<numero>`**: se li accendi, dopo l'invio l'app accoda
+  da sola gli episodi dopo, fermandosi al primo non ancora uscito.
+- **Controllo dell'impianto**: *⋮ → Impostazioni → Aiuto → Controllo dell'impianto* verifica con un tocco Wi-Fi, rete,
+  Kodi, utente e password, versione di Kodi, il passaggio dei file dal telefono e il debug ADB, e accanto a ogni ✗ dice
+  cosa fare.
+- **Segnala un problema**: l'app tiene un diario degli errori e delle chiusure improvvise; *⋮ → Impostazioni → Aiuto →
+  Segnala un problema* lo condivide insieme al log di Kodi, senza password, cookie né token dei link. Dopo una chiusura
+  improvvisa lo propone da sola al primo avvio.
+- **Il sito è cambiato**: se un sito cambia le sue pagine e Riprendi su Kodi, gli episodi successivi o Continua a
+  guardare smettono di funzionare, l'app lo dice e mette nel diario cosa ha trovato nella pagina.
+- **Copertina da MyAnimeList**: se il sito non dà la copertina della serie, in Continua a guardare compare quella di
+  MyAnimeList.
+- **Video che il sito dà solo al browser**: se un sito rifiuta la playlist quando la chiede l'app, il player sul
+  telefono riprova da solo e riparte; all'invio l'app dice che il telefono non è riuscito a leggere il video, con il
+  motivo, invece di mandare a Kodi in silenzio un link che non si apre.
+
 ## 2.6.3
 
 - **Preferiti e ultima pagina sul dominio giusto**: quando un sito cambia dominio, i preferiti e l'ultima pagina si

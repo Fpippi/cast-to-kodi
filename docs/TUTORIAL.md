@@ -51,7 +51,7 @@ _L'app parla italiano e inglese: segue la lingua del telefono e si cambia in **�
 | **🛡 con un numero** | Compare quando l'app ha bloccato popup o salti verso altri siti su questa pagina. Toccalo per vedere quali e aprirne uno, se serviva. |
 | **★** | I tuoi siti preferiti. Piena se la pagina aperta è già tra i preferiti. |
 | **Barra di Kodi** (in fondo) | C'è sempre, appena l'app sa dov'è Kodi. Mostra cosa riproduce, con il tempo, play/pausa e una linea sottile in basso che avanza. Il pallino accanto allo stato è acceso se Kodi risponde. Se Kodi è acceso ma fermo scrive *Acceso, niente in riproduzione*; se è spento o non risponde c'è il pulsante **⏻** per accendere la TV. Il pulsante a destra, o un tocco sulla barra, apre il telecomando con la coda. |
-| **⋮** | Un piccolo menu: *Telecomando*, *Coda di Kodi*, *Pagina iniziale*, *Impostazioni* (dov'è Kodi, accensione, episodi successivi, cronologia, tendina, backup, lingua, log di Kodi, guida, versione). |
+| **⋮** | Un piccolo menu: *Telecomando*, *Coda di Kodi*, *Pagina iniziale*, *Impostazioni* (dov'è Kodi, accensione, episodi successivi, cronologia, tendina, backup, lingua, log di Kodi, segnala un problema, guida, versione). |
 | **Manda a Kodi** | Fa partire subito sulla TV il video della pagina. Compare in basso a destra, sopra il sito, solo quando sulla pagina parte un video. |
 | **+ Coda** (l'icona tonda con le righe e il +, accanto a *Manda a Kodi*) | Mette il video in fondo alla coda di Kodi, senza interrompere quello che stai guardando. Tenendola premuta si apre la coda. |
 
@@ -86,7 +86,7 @@ Da fare **una volta sola**, con il telecomando della Fire TV. I passaggi dettagl
 <p align="center"><img src="img/configura.gif" width="640" alt="Animazione: la finestra Dov'è Kodi? trova Kodi, si tocca e si salva; in fondo compare la barra di Kodi"></p>
 
 1. **Apri Kodi sulla TV** (deve essere acceso per farsi trovare).
-2. **Apri Couch Cast** sul telefono. Al primo avvio compare la finestra **Dov'è Kodi?**.
+2. **Apri Couch Cast** sul telefono. Al primo avvio scegli su cosa gira Kodi (**Fire TV**, **Android TV o Google TV**, **Altro dispositivo**), poi compare la finestra **Dov'è Kodi?**.
 3. Scheda **Automatico**: l'app scrive *"Cerco Kodi sul Wi-Fi…"* e dopo qualche secondo mostra quello che ha trovato.
    Tocca il tuo Kodi e premi **Salva**.
 4. Se non trova niente, usa la scheda **Manuale** e scrivi `IP:porta`, per esempio `192.168.1.50:8080`.
@@ -96,6 +96,12 @@ Da fare **una volta sola**, con il telecomando della Fire TV. I passaggi dettagl
 
 Fatto: in fondo compare la **barra di Kodi**, e nella pagina iniziale il riquadro di Kodi mostra il suo nome. Per cambiare
 queste scelte in futuro: **⋮ → Impostazioni → Kodi**.
+
+**Più Kodi in casa** (es. Fire TV in salotto e box in camera): **⋮ → Impostazioni → Aggiungi un altro Kodi**, poi dagli
+un nome ("Camera"). Da lì in avanti **tieni premuta la barra di Kodi** in fondo (o il riquadro di Kodi nella pagina
+iniziale) e tocca quello a cui mandare i video: invio, coda, telecomando, tendina, widget e timer passano a quello.
+Nello stesso pannello **Cerca in rete** aggiunge con un tocco i Kodi che si annunciano sul Wi-Fi, e tenendo premuto un
+Kodi lo rinomini, gli cambi indirizzo o lo togli. Utente e password restano salvati per ognuno.
 
 > [!TIP]
 > - Se la Fire TV cambia indirizzo (succede dopo un riavvio del router), all'invio l'app la ritrova da sola.
@@ -272,14 +278,16 @@ al successivo. L'app non la cancella mai.
 3. Apri l'episodio 3, avvia il player, premi **+ Coda**.
 4. Metti giù il telefono: la TV va avanti da sola 1 → 2 → 3.
 
-### Sui siti di anime con player VixCloud può fare da sola (se la accendi)
+### Sui siti di anime che conosce può fare da sola (se la accendi)
 
-Sul sito di anime che conosce (player VixCloud) l'app può mettere in coda da sola gli episodi successivi, così non devi premere **+ Coda** per ognuno.
+Sui siti di anime che conosce (quello con player VixCloud e quelli con pagine `/<serie>-ep-<numero>/`) l'app può mettere in coda da sola gli episodi successivi, così non devi premere **+ Coda** per ognuno.
 **Di default è spenta.** Per accenderla: **⋮ → Impostazioni →** la voce degli **episodi successivi** e scegli quanti episodi accodare (massimo 3).
 Per una serie sola si cambia dal suo pannello in *Continua a guardare* → **Episodi successivi**.
 
 Da quel momento, dopo **Manda a Kodi** (o **+ Coda**) l'app accoda gli episodi dopo e scrive
 *"In coda anche: episodio …"*. Se il sito cambia e l'app non ci riesce, te lo dice: in quel caso usa **+ Coda** a mano.
+Sui siti con pagine `-ep-<numero>` l'app apre gli episodi dopo uno alla volta, senza mostrarli: ci vuole qualche secondo
+per ognuno, e si ferma da sola al primo che non è ancora uscito.
 
 ### Quando l'app non mette in coda (e perché)
 
@@ -341,8 +349,15 @@ una fila che scorre di lato, con una scheda per ogni serie, la più recente a si
   - **Episodi su MyAnimeList**: se il sito divide una stagione in *part 1* e *part 2* che su MyAnimeList è una sola,
     qui scrivi che "l'episodio 1 del sito è il 13". Quando il titolo dice *part 2* l'app lo propone da sola.
   - **Riprendi**: dal punto esatto o qualche secondo prima (5, 10, 15, 30), per ritrovare il filo.
-  - **Episodi successivi** (solo sul sito di anime con player VixCloud): quanti accodarne da soli per questa serie, o
+  - **Episodi successivi** (sui siti di anime che l'app conosce): quanti accodarne da soli per questa serie, o
     come nelle Impostazioni.
+  - **Episodi nuovi** (sui siti di anime che l'app conosce): *Avvisami*, *Non avvisarmi* o *Come nelle Impostazioni*.
+- **Episodio nuovo**: sui siti di anime che l'app conosce, una volta al giorno (solo col Wi-Fi) l'app guarda se è
+  uscito l'episodio dopo quello a cui sei arrivato. Se ieri non c'era e oggi sì arriva una notifica *È uscito
+  l'episodio 13* con **Manda a Kodi** (parte su Kodi come *Riprendi su Kodi*) e **Apri** (apre la pagina
+  dell'episodio). Gli episodi già usciti mentre eri indietro non fanno notifiche, e le serie finite non si
+  controllano. La prima volta Android chiede il permesso delle notifiche; si accende e si spegne in **⋮ →
+  Impostazioni → Avvisami degli episodi nuovi**.
 - Una serie arrivata all'ultimo episodio resta sbiadita, con scritto **Finita**, finché non la togli.
 - **Togliere una serie**: la **✕** in alto a destra sulla scheda. La scheda diventa rossa e chiede *Togli …?*: tocca
   **Togli** (se non tocchi niente, dopo 4 secondi torna com'era). Subito dopo puoi ancora premere **Annulla**
@@ -372,6 +387,16 @@ Se sulla TV compare **Playback failed** o il video non parte:
    come per ⏻).
 2. Premi **Condividi** e mandalo dove ti serve (WhatsApp, email, una issue su GitHub…), insieme al nome del sito e
    dell'episodio.
+
+Se invece è l'app a mostrare un errore o a chiudersi da sola, premi **⋮ → Impostazioni → Segnala un problema**: ci
+sono gli ultimi errori dell'app, e **Condividi** li manda insieme al log di Kodi (se la Fire TV risponde). Password,
+cookie e token dei link dei video vengono tolti. Dopo una chiusura improvvisa l'app lo propone da sola al primo avvio; **Svuota**
+cancella il diario.
+
+I siti cambiano spesso le loro pagine. Se una funzione che le legge (Riprendi su Kodi, ⏭ a coda finita, episodi
+successivi, numero dell'episodio in Continua a guardare) non trova più quello che cerca, compare l'avviso **il sito è
+cambiato**: dice quale funzione si è fermata, e **Segnala** apre il diario, che ha già scritto cosa c'era nella pagina.
+Intanto avvia il player e usa **Manda a Kodi** o **+ Coda**, che funzionano lo stesso.
 
 ---
 
@@ -404,6 +429,12 @@ primo ⏻.
 ---
 
 ## 🩺 Problemi comuni
+
+Prima di tutto prova **⋮ → Impostazioni → Controllo dell'impianto**: con un tocco l'app guarda, uno dopo l'altro, se il
+telefono è sul Wi-Fi, se Kodi è nella stessa rete e risponde, se utente e password vanno bene, che versione di Kodi c'è,
+se Kodi riesce a leggere i file che il telefono gli passa all'avvio del video, se Kodi si annuncia in rete e se il
+*Debug ADB* della Fire TV è acceso. Accanto a ogni ✗ c'è cosa fare, spesso con un pulsante che porta dritto al punto
+giusto. Sulla TV compare per un attimo la notifica "Controllo dell'impianto": è la prova che Kodi raggiunge il telefono.
 
 | Cosa vedi | Cosa fare |
 |---|---|

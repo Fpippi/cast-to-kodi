@@ -54,7 +54,7 @@ on the phone, start the video, press a button and the video plays on the TV. The
 | **🛡 with a number** | Shows up when the app blocked popups or jumps to other sites on this page. Tap it to see which ones and open one, if you needed it. |
 | **★** | Your favourite sites. Filled if the open page is already a favourite. |
 | **Kodi bar** (at the bottom) | Always there, as soon as the app knows where Kodi is. It shows what is playing, with the time, play/pause and a thin line at the bottom that moves forward. The dot next to the status is lit if Kodi answers. If Kodi is on but idle it says *On, nothing playing*; if it is off or not answering there is the **⏻** button to turn the TV on. The button on the right, or a tap on the bar, opens the remote with the queue. |
-| **⋮** | A small menu: *Remote*, *Kodi queue*, *Home page*, *Settings* (where Kodi is, power on, next episodes, history, shade, backup, language, Kodi log, guide, version). |
+| **⋮** | A small menu: *Remote*, *Kodi queue*, *Home page*, *Settings* (where Kodi is, power on, next episodes, history, shade, backup, language, Kodi log, report a problem, guide, version). |
 | **Send to Kodi** | Plays the page's video on the TV right away. It shows up at the bottom right, over the site, only when a video starts on the page. |
 | **+** (queue: the round icon with lines and a +, next to *Send to Kodi*) | Puts the video at the end of Kodi's queue, without interrupting what you are watching. Long-press it to open the queue. |
 
@@ -89,7 +89,7 @@ To do **once only**, with the Fire TV remote. The detailed steps to install Kodi
 <p align="center"><img src="img/en/configura.gif" width="640" alt="Animation: the Where is Kodi? window finds Kodi, you tap it and save; the Kodi bar shows up at the bottom"></p>
 
 1. **Open Kodi on the TV** (it must be on to be found).
-2. **Open Couch Cast** on the phone. On first launch the **Where is Kodi?** window appears.
+2. **Open Couch Cast** on the phone. On first launch pick what Kodi runs on (**Fire TV**, **Android TV or Google TV**, **Other device**), then the **Where is Kodi?** window appears.
 3. **Automatic** tab: the app says *"Looking for Kodi on the Wi-Fi…"* and after a
    few seconds shows what it found. Tap your Kodi and press **Save**.
 4. If it finds nothing, use the **Manual** tab and type `IP:port`, for example `192.168.1.50:8080`.
@@ -99,6 +99,12 @@ To do **once only**, with the Fire TV remote. The detailed steps to install Kodi
 
 Done: the **Kodi bar** shows up at the bottom, and on the home page the Kodi card shows its name. To change these
 choices later: **⋮ → Settings → Kodi**.
+
+**More than one Kodi at home** (e.g. a Fire TV in the living room and a box in the bedroom): **⋮ → Settings → Add
+another Kodi**, then give it a name ("Bedroom"). From then on **hold the Kodi bar** at the bottom (or the Kodi card on
+the home page) and tap the one to send videos to: sending, queue, remote, notification shade, widget and timer all
+switch to it. In the same panel **Search the network** adds the Kodi announcing themselves on the Wi-Fi with one tap,
+and holding a Kodi lets you rename it, change its address or remove it. Username and password stay saved for each one.
 
 > [!TIP]
 > - If the Fire TV changes address (it happens after a router restart), the app finds it again by itself when sending.
@@ -281,9 +287,9 @@ next one by itself. The app never clears it.
 3. Open episode 3, start the player, press **+**.
 4. Put the phone down: the TV goes on by itself 1 → 2 → 3.
 
-### On anime sites with the VixCloud player it can do it by itself (if you turn it on)
+### On the anime sites it knows it can do it by itself (if you turn it on)
 
-On the anime site it knows (VixCloud player) the app can queue the following episodes by itself, so you don't have to press **+** for each one.
+On the anime sites it knows (the one with the VixCloud player and those with `/<series>-ep-<number>/` pages) the app can queue the following episodes by itself, so you don't have to press **+** for each one.
 **It is off by default.** To turn it on: **⋮ → Settings →** the **next episodes** item and pick how many
 episodes to queue (at most 3). For a single series you change it from its panel in *Keep watching* →
 **Next episodes**.
@@ -291,6 +297,8 @@ episodes to queue (at most 3). For a single series you change it from its panel 
 From then on, after **Send to Kodi** (or **+**) the app queues the following episodes and says
 *"Also queued: episode …"*. If the site changes and the app can't do it, it tells you:
 in that case use **+** by hand.
+On sites with `-ep-<number>` pages the app opens the following episodes one at a time, without showing them: it takes
+a few seconds for each, and it stops by itself at the first one that isn't out yet.
 
 ### When the app doesn't queue (and why)
 
@@ -353,8 +361,14 @@ a row that scrolls sideways, with a card for each series, the most recent on the
   - **Episodes on MyAnimeList**: if the site splits a season into *part 1* and *part 2* that is a single entry on
     MyAnimeList, write here that "episode 1 on the site is 13". When the title says *part 2* the app suggests it.
   - **Resume**: from the exact point or a few seconds earlier (5, 10, 15, 30), to pick up the thread.
-  - **Next episodes** (only on the anime site with the VixCloud player): how many to queue by
+  - **Next episodes** (on the anime sites the app knows): how many to queue by
     themselves for this series, or the same as in Settings.
+  - **New episodes** (on the anime sites the app knows): *Notify me*, *Don't notify me* or *As in Settings*.
+- **New episode**: on the anime sites the app knows, once a day (on Wi-Fi only) the app checks whether the episode
+  after the one you reached is out. If it wasn't there yesterday and it is today, you get a notification *Episode 13
+  is out* with **Send to Kodi** (it starts on Kodi like *Resume on Kodi*) and **Open** (opens the episode page).
+  Episodes that came out while you were behind don't notify, and finished series are not checked. The first time
+  Android asks for the notification permission; turn it on or off in **⋮ → Settings → Notify me of new episodes**.
 - A series that reached its last episode stays faded, marked **Finished**, until you remove it.
 - **Remove a series**: the **✕** at the top right of the card. The card turns red and asks *Remove …?*: tap
   **Remove** (if you tap nothing, it goes back to normal after 4 seconds). Right after, you can still press
@@ -383,6 +397,16 @@ If **Playback failed** appears on the TV or the video doesn't start:
    as for ⏻).
 2. Press **Share** and send it wherever you need (WhatsApp, email, a GitHub issue…), together with the name
    of the site and the episode.
+
+If it's the app that shows an error or closes by itself, press **⋮ → Settings → Report a problem**: it holds the
+app's latest errors, and **Share** sends them together with the Kodi log (if the Fire TV answers). Passwords, cookies
+and the tokens in video links are removed. After an unexpected close the app offers it by itself on the next start; **Clear** empties
+the log.
+
+Sites often change their pages. If a feature that reads them (Resume on Kodi, ⏭ at the end of the queue, next
+episodes, the episode number in Continue watching) can't find what it looks for any more, the **the site has changed**
+notice appears: it says which feature stopped, and **Report** opens the log, which already has what was on the page.
+Meanwhile start the player and use **Send to Kodi** or **+ Queue**, which still work.
 
 ---
 
@@ -416,6 +440,13 @@ first ⏻.
 ---
 
 ## 🩺 Common problems
+
+First of all try **⋮ → Settings → Setup check**: with one tap the app checks, one after the other, whether the phone is
+on Wi-Fi, whether Kodi is on the same network and answers, whether the username and password are right, which Kodi
+version you have, whether Kodi can read the files the phone hands over when a video starts, whether Kodi announces
+itself on the network and whether the Fire TV's *ADB debugging* is on. Next to each ✗ there's what to do, often with a
+button that takes you straight to the right place. A "Setup check" notification briefly appears on the TV: that's the
+proof that Kodi reaches the phone.
 
 | What you see | What to do |
 |---|---|

@@ -96,6 +96,11 @@ class SitesTest {
         assertEquals(2 to "/chainsaw-man-ita-ep-2/", animeSaturnNext("/chainsaw-man-ita-ep-1/"))
         assertEquals(10 to "/chainsaw-man-ita-ep-10", animeSaturnNext("/chainsaw-man-ita-ep-9"))
         assertEquals(1001 to "/ep/One-Piece-ep-1001", animeSaturnNext("/ep/One-Piece-ep-1000"))
+        // #183: gli episodi da accodare da soli
+        assertEquals(listOf(2 to "/chainsaw-man-ita-ep-2/", 3 to "/chainsaw-man-ita-ep-3/"), animeSaturnNextPaths("/chainsaw-man-ita-ep-1/", 2))
+        assertEquals(listOf(13 to "/ep/Step-by-Step-ep-13"), animeSaturnNextPaths("/ep/Step-by-Step-ep-12", 1))
+        assertEquals(emptyList<Pair<Int, String>>(), animeSaturnNextPaths("/chainsaw-man-ita-ep-1/", 0))
+        assertEquals(emptyList<Pair<Int, String>>(), animeSaturnNextPaths("/anime/chainsaw-man-ita/", 3))
         assertEquals("/chainsaw-man-ita-ep-3/", animeSaturnEpisodePath("animesaturn.ro", "/chainsaw-man-ita-ep-3/", emptyList()))
     }
 

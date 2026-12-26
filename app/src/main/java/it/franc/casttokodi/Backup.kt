@@ -37,16 +37,20 @@ val BACKED_UP: Map<String, BackupPart> = mapOf(
     "host" to BackupPart.SETTINGS,
     "name" to BackupPart.SETTINGS,
     "manual" to BackupPart.SETTINGS,
+    "kodis" to BackupPart.SETTINGS,
+    "kodiActive" to BackupPart.SETTINGS,
     "autoNext" to BackupPart.SETTINGS,
     "autoNextMigrated" to BackupPart.SETTINGS,
     "intro" to BackupPart.SETTINGS,
     "history" to BackupPart.SETTINGS,
     "queueTitles" to BackupPart.SETTINGS,
     "adbHost" to BackupPart.SETTINGS,
+    "device" to BackupPart.SETTINGS,
     "mediaControls" to BackupPart.SETTINGS,
     "timerAction" to BackupPart.SETTINGS,
     "language" to BackupPart.SETTINGS,
     "aniskip" to BackupPart.SETTINGS,
+    "newEpisodes" to BackupPart.SETTINGS,
 )
 
 // Fuori dal backup, apposta: le chiavi del Keystore non escono dal telefono, quindi quello che cifrano non si
@@ -63,6 +67,8 @@ val NOT_BACKED_UP: Map<String, String> = mapOf(
     "timerAt" to "il timer di spegnimento in corso vale per questa sera, non per un altro telefono",
     "timerToken" to "va con timerAt",
     "timerOnPhone" to "va con timerAt",
+    "episodeWaits" to "episodi nuovi attesi dal controllo giornaliero: si ricostruisce al primo giro",
+    "notifyAsked" to "il permesso delle notifiche si chiede su ogni telefono",
 )
 // non tradurre: fine
 
@@ -208,6 +214,7 @@ fun mergeWith(local: Map<String, Any?>, backup: Backup): Restore {
     (theirs["shows"] as? String)?.let { write["shows"] = showsToJson(mergeShows(showsFromJson(local["shows"] as? String), showsFromJson(it))) }
     (theirs["siteHosts"] as? String)?.let { write["siteHosts"] = mergeObjects(local["siteHosts"] as? String, it) }
     (theirs["queueTitles"] as? String)?.let { write["queueTitles"] = mergeObjects(local["queueTitles"] as? String, it) }
+    (theirs["kodis"] as? String)?.let { write["kodis"] = mergeKodis(local["kodis"] as? String, it) }
 
     val localAt = local["lastAt"] as? Long ?: 0L
     val theirAt = theirs["lastAt"] as? Long ?: 0L
@@ -216,7 +223,7 @@ fun mergeWith(local: Map<String, Any?>, backup: Backup): Restore {
     }
 
     BACKED_UP.filterValues { it == BackupPart.SETTINGS }.keys.forEach { key ->
-        if (key == "queueTitles") return@forEach
+        if (key == "queueTitles" || key == "kodis") return@forEach
         val value = theirs[key] ?: return@forEach
         if (local[key] == null || local[key] == "") write[key] = value
     }
