@@ -48,7 +48,7 @@ class Streams(private val relay: Relay, private val localIp: () -> String?) {
         subtitles: List<SiteSubtitle> = emptyList(), onUnreadable: (String) -> Unit = {},
         onSegments: (() -> String) -> Unit = {}, onSubtitles: (List<SubtitleTrack>) -> Unit = {},
     ): String {
-        val suffix = headers.joinToString("&") { (name, value) -> "$name=${enc(value)}" }
+        val suffix = kodiHeaders(headers)
         if (url.substringBefore('?').lowercase().endsWith(".mp4")) return "$url|$suffix"
         val master = try {
             download(url, headers)

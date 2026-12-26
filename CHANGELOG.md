@@ -7,6 +7,12 @@ elenco diventa la descrizione della release. Prima della PR `develop` → `main`
 - **Y** (1.0.0 → 1.1.0) per le funzioni nuove;
 - **Z** (1.0.0 → 1.0.1) per le correzioni.
 
+## 2.7.7
+
+- **Video con l'audio a parte che Kodi non apriva**: Kodi passa al lettore solo gli header che conosce e scartava in
+  silenzio Sec-Fetch-*, che alcuni server vogliono anche sui singoli pezzi del video (senza, rispondono con una pagina
+  di errore al posto del pezzo). Ora l'app li manda con il prefisso che Kodi lascia passare.
+
 ## 2.7.6
 
 - **Video con l'audio a parte, ancora più indizi**: nel diario, accanto al primo pezzo, l'app scrive cosa risponde il
