@@ -7,6 +7,12 @@ elenco diventa la descrizione della release. Prima della PR `develop` → `main`
 - **Y** (1.0.0 → 1.1.0) per le funzioni nuove;
 - **Z** (1.0.0 → 1.0.1) per le correzioni.
 
+## 2.7.5
+
+- **Riprendi su Kodi ed episodio dopo, sui siti di anime con player VixCloud**: funzionano anche se il sito cambia il
+  nome del player nella pagina o lo toglie, leggendo l'elenco degli episodi in un altro modo. Se la pagina cambia
+  ancora, il diario degli errori dice dove si trova adesso l'elenco, così la correzione è più rapida.
+
 ## 2.7.4
 
 - **Video con l'audio a parte, più indizi**: quando manda a Kodi uno di questi video, l'app scrive nel diario degli
