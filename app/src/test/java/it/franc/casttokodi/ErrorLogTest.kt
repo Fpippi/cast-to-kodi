@@ -26,6 +26,7 @@ class ErrorLogTest {
         assertEquals("apro http://***@192.168.1.50:8080/jsonrpc", scrubLog("apro http://kodi:password@192.168.1.50:8080/jsonrpc"))
         assertEquals("Authorization: *** e altro", scrubLog("Authorization: Basic a29kaTpwYXNz e altro"))
         assertEquals("Cookie: ***", scrubLog("Cookie: a=1; b=2"))
+        assertEquals("http://192.168.1.9:4000/a1.m3u8|…", scrubLog("http://192.168.1.9:4000/a1.m3u8|!Sec-Fetch-Site=cross-site&Cookie=a%3Db"))
         assertEquals("""{"username":"kodi","password":"***"}""", scrubLog("""{"username":"kodi","password":"1234"}"""))
         // Dominio e percorso restano: servono a capire quale sito e quale chiamata
         assertEquals("GET https://sito.example/anime/12-serie/ep-3 403", scrubLog("GET https://sito.example/anime/12-serie/ep-3 403"))

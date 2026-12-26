@@ -335,6 +335,25 @@ fun originOf(url: String): String? {
 // URLEncoder usa '+' per lo spazio, Kodi (e Google) vogliono %20
 fun enc(s: String): String = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
+// Header HTTP che il lettore di Kodi (CDVDDemuxFFmpeg::GetFFMpegOptionsFromInput) passa a ffmpeg così come sono,
+// e quindi anche ai pezzi del video. Tutti gli altri Kodi li scarta in silenzio, a meno che il nome cominci con "!"
+// (Kodi 19+, anche CCurlFile toglie il "!"). Il CDN del player vidxgo vuole Sec-Fetch-* anche sui pezzi: senza,
+// risponde 403 con una pagina HTML e ffmpeg dà "Error when loading first segment" (diario della 2.7.6, #65).
+private val KODI_PASSED_HEADERS = setOf(
+    "user-agent", "cookie", "cookies", "accept", "accept-language", "accept-datetime", "authorization", "cache-control",
+    "connection", "content-md5", "date", "expect", "forwarded", "from", "if-match", "if-modified-since", "if-none-match",
+    "if-range", "if-unmodified-since", "max-forwards", "origin", "pragma", "range", "referer", "te", "upgrade", "via",
+    "warning", "x-requested-with", "dnt", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "front-end-https",
+    "x-http-method-override", "x-att-deviceid", "x-wap-profile", "x-uidh", "x-csrf-token", "x-request-id",
+    "x-correlation-id",
+)
+
+// La parte dopo "|" del link per Kodi: Header=valore&Header2=valore, con "!" davanti ai nomi che Kodi non conosce.
+fun kodiHeaders(headers: List<Pair<String, String>>): String = headers.joinToString("&") { (name, value) ->
+    val key = if (name.lowercase() in KODI_PASSED_HEADERS || name.startsWith("!")) name else "!$name"
+    "$key=${enc(value)}"
+}
+
 // Credenziali di un Kodi, legate alla rete di casa in cui hanno funzionato. host è "IP:porta", name il nome
 // annunciato via mDNS ("" se scritto a mano), network l'impronta di networkKey ("" per quelle salvate prima
 // delle credenziali per dispositivo: valgono solo per il loro host). secret è la password già cifrata.

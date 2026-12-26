@@ -26,7 +26,7 @@ private val TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
 // degli indirizzi (token expires=, firme), utente e password negli indirizzi, Authorization, Cookie e password nel JSON.
 // Restano dominio e percorso, che servono a capire quale sito o quale chiamata.
 fun scrubLog(text: String): String = text
-    .replace(Regex("""\|[A-Za-z][A-Za-z0-9-]*=[^\n]*"""), "|…")
+    .replace(Regex("""\|!?[A-Za-z][A-Za-z0-9-]*=[^\n]*"""), "|…")
     .replace(Regex("""(?i)(authorization\s*[:=]\s*)(?:(?:basic|bearer)\s+)?[^\s,"]+"""), "\$1***")
     .replace(Regex("""(?i)(cookie\s*[:=]\s*)[^\n"]*"""), "\$1***")
     .replace(Regex("""(?i)("password"\s*:\s*")[^"]*"""), "\$1***")

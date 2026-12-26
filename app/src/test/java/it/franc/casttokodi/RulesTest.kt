@@ -460,4 +460,18 @@ s2.ts
         // Senza audio a parte resta bestVariant
         assertNull(audioVariant("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nv.m3u8\n", "https://x.com/m.m3u8"))
     }
+
+    @Test
+    fun headerCheKodiNonConosceColPuntoEsclamativo() {
+        // Kodi passa a ffmpeg (e ai pezzi del video) solo gli header che conosce: gli altri vanno con "!" davanti
+        val suffix = kodiHeaders(listOf(
+            "Referer" to "https://p.example/e/1", "User-Agent" to "UA 1", "Origin" to "https://p.example",
+            "Sec-Fetch-Site" to "cross-site", "Sec-Fetch-Mode" to "cors", "Accept-Language" to "it-IT", "Cookie" to "a=b", "!X" to "y",
+        ))
+        assertEquals(
+            "Referer=https%3A%2F%2Fp.example%2Fe%2F1&User-Agent=UA%201&Origin=https%3A%2F%2Fp.example" +
+                "&!Sec-Fetch-Site=cross-site&!Sec-Fetch-Mode=cors&Accept-Language=it-IT&Cookie=a%3Db&!X=y",
+            suffix,
+        )
+    }
 }
