@@ -8,6 +8,7 @@ elenco diventa la descrizione della release. Prima della PR `develop` → `main`
 - **Z** (1.0.0 → 1.0.1) per le correzioni.
 
 ## 2.7.7
+- **Film con un link che dura pochi minuti** (alcuni player): dopo **Manda a Kodi** il telefono rinnova il link per tutto il film, così Kodi non si ferma dopo 3 minuti. Il telefono deve restare acceso e sul Wi-Fi (lo schermo può spegnersi); una notifica dice quante volte il link è stato rinnovato e si chiude da sola quando Kodi smette di chiedere il video.
 
 - **Video con l'audio a parte che Kodi non apriva**: Kodi passa al lettore solo gli header che conosce e scartava in
   silenzio Sec-Fetch-*, che alcuni server vogliono anche sui singoli pezzi del video (senza, rispondono con una pagina

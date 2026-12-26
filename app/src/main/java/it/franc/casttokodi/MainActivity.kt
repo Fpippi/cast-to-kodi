@@ -1335,7 +1335,7 @@ class MainActivity : Activity() {
                         expiryProblem(video.url, it)
                     }
                 } else {
-                    kodi.playNow(kodiItem(video.url, video.referer, userAgent, title, viaPhone = true, siteSubtitles) { subtitlesSent = it }.also { sentFile = it.getString("file") })
+                    kodi.playNow(kodiItem(video.url, video.referer, userAgent, title, viaPhone = true, siteSubtitles, live = true) { subtitlesSent = it }.also { sentFile = it.getString("file") })
                 }
             } catch (e: IOException) {
                 done { relocateKodi(host) { sendToKodi(video, queued, typed, page, name) } }
@@ -1402,8 +1402,17 @@ class MainActivity : Activity() {
     // subtitles: i file di sottotitoli della pagina, che vanno con il video solo se passa dal telefono
     private fun kodiItem(
         url: String, referer: String, userAgent: String, title: String, viaPhone: Boolean = false,
-        subtitles: List<SiteSubtitle> = emptyList(), onSubtitles: (List<SubtitleTrack>) -> Unit = {},
+        subtitles: List<SiteSubtitle> = emptyList(), live: Boolean = false, onSubtitles: (List<SubtitleTrack>) -> Unit = {},
     ): JSONObject {
+        // Link che scade dopo pochi minuti (#65): il telefono lo rinnova per tutto il film (LiveLink, LinkKeeper)
+        if (live && needsLiveLink(url, referer)) {
+            val page = pageUrl
+            streams.liveLink(url, streamHeaders(url, referer, userAgent))?.let { (link, file) ->
+                startLiveLink(link, referer, page, userAgent, title)
+                rememberTitle(queueKey(file), title)
+                return JSONObject().put("file", file)
+            }
+        }
         val file = streams.kodiFile(url, streamHeaders(url, referer, userAgent), viaPhone, subtitles, onSubtitles = onSubtitles, onSegments = { note ->
             // Video con l'audio a parte: com'è fatto il primo pezzo, una volta per sito finché l'app è aperta
             if (segmentsLogged.add(Uri.parse(url).host.orEmpty())) ErrorLog.record(tr("Pezzi del video", "Video segments"), note())
@@ -1421,6 +1430,72 @@ class MainActivity : Activity() {
         })
         rememberTitle(queueKey(file), title)
         return JSONObject().put("file", file)
+    }
+
+    // Rinnova il link del film su Kodi finché Kodi chiede pezzi; la notifica di LinkKeeper dice come va.
+    // embed = pagina del player (Referer della playlist), page = pagina del sito che la conteneva
+    private fun startLiveLink(link: LiveLink, embed: String, page: String, userAgent: String, title: String) {
+        LinkKeeper.start(applicationContext, link, title)
+        var lastLogged: String? = null
+        link.keepAlive(
+            every = LIVE_LINK_EVERY, retry = LIVE_LINK_RETRY, idle = LIVE_LINK_IDLE,
+            fetchMaster = { freshMaster(embed, page, userAgent) },
+            onUpdate = {
+                LinkKeeper.update(applicationContext)
+                val error = link.lastError
+                if (error != null && error != lastLogged) ErrorLog.record(tr("Link non rinnovato", "Link not renewed"), "${Uri.parse(embed).host}\n$error")
+                lastLogged = error
+            },
+            onEnd = {
+                LinkKeeper.end(applicationContext, link)
+                ErrorLog.record(tr("Link rinnovato dal telefono: fine", "Link renewed by the phone: end"),
+                    tr("${link.refreshes} rinnovi, ${link.asked} pezzi chiesti da Kodi in ${(System.currentTimeMillis() - link.started) / 60_000} minuti",
+                        "${link.refreshes} renewals, ${link.asked} segments asked by Kodi in ${(System.currentTimeMillis() - link.started) / 60_000} minutes"))
+            },
+        )
+    }
+
+    // Una playlist nuova del player: lo riapre in un WebView invisibile (come ricaricare la pagina) e prende la prima
+    // master che chiede. Su un thread di background; fallisce dopo 40 s.
+    private fun freshMaster(embed: String, page: String, userAgent: String): Pair<ByteArray, String> {
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var found: String? = null
+        var hidden: WebView? = null
+        var started = "none"
+        runOnUiThread {
+            val view = WebView(this)
+            hidden = view
+            view.settings.javaScriptEnabled = true
+            view.settings.domStorageEnabled = true
+            view.settings.userAgentString = userAgent
+            view.settings.mediaPlaybackRequiresUserGesture = false
+            view.webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = !request.isRedirect
+
+                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                    if (found != null || request.method != "GET" || !isHlsPath(request.url.path)) return null
+                    val response = capturePlaylist(request)
+                    val url = request.url.toString()
+                    if (response != null && streams.copy(url)?.let { "#EXT-X-STREAM-INF" in String(it.first) || "#EXTINF" in String(it.first) } == true) {
+                        found = url
+                        latch.countDown()
+                    }
+                    return response
+                }
+
+                override fun onPageFinished(view: WebView, url: String?) {
+                    // Alcuni player chiedono la playlist solo dopo play: si prova qualche volta
+                    for (delay in listOf(1_000L, 4_000L, 8_000L, 15_000L)) view.postDelayed({
+                        if (found == null) view.evaluateJavascript(PLAYER_START_JS) { started = it.trim('"') }
+                    }, delay)
+                }
+            }
+            view.loadUrl(embed, mapOf("Referer" to page))
+        }
+        latch.await(40, java.util.concurrent.TimeUnit.SECONDS)
+        runOnUiThread { hidden?.destroy() }
+        val url = found ?: throw IOException(tr("il player non ha chiesto una playlist (play: $started)", "the player asked for no playlist (play: $started)"))
+        return streams.copy(url) ?: throw IOException(tr("playlist nuova non letta", "new playlist not read"))
     }
 
     // I sottotitoli caricati dalla pagina aperta, con gli header del browser (da leggere sul thread principale)

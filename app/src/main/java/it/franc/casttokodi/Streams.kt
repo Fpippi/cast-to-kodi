@@ -79,6 +79,22 @@ class Streams(private val relay: Relay, private val localIp: () -> String?) {
         return "$stream|$suffix"
     }
 
+    // La copia di una playlist presa per il WebView (corpo e indirizzo finale), null se non c'è
+    fun copy(url: String): Pair<ByteArray, String>? = synchronized(captured) { captured[url] }
+
+    // Link che scade dopo pochi minuti (#65, LiveLink): playlist dal telefono con i pezzi che passano dal Relay, che
+    // rimanda Kodi all'ultima playlist. Il LiveLink (da rinnovare con keepAlive) e il file da dare a Kodi; null se non va
+    fun liveLink(url: String, headers: List<Pair<String, String>>): Pair<LiveLink, String>? = try {
+        val ip = localIp()
+        if (ip == null) null else {
+            val master = download(url, headers)
+            val link = LiveLink(relay, "http://$ip:${relay.port()}", { download(it, headers) })
+            link.start(master.first, master.second)?.let { link to "$it|${kodiHeaders(headers)}" }
+        }
+    } catch (e: Exception) {
+        null
+    }
+
     // Nomi dei file sul Relay: diversi a ogni avvio dell'app (un vecchio elemento nella coda di Kodi non riceve il
     // video di un altro) e a ogni chiamata. Con l'ora sola, video e audio letti dalla copia nello stesso millisecondo
     // finivano sullo stesso v<id>.m3u8 (2.7.3) e Kodi riceveva l'audio al posto del video.

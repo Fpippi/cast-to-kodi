@@ -33,6 +33,7 @@ const SATURN_STREAM_JS = script('sites/AnimeSaturn.kt', 'SATURN_STREAM_JS')
 const MASTER_PLAYLIST_JS = script('sites/VixCloud.kt', 'MASTER_PLAYLIST_JS')
 const PAGE_IMAGE_JS = script('Watching.kt', 'PAGE_IMAGE_JS')
 const PAGE_PROBE_JS = script('SiteCheck.kt', 'PAGE_PROBE_JS')
+const PLAYER_START_JS = script('LiveLink.kt', 'PLAYER_START_JS')
 
 // --- Il sito finto ---
 
@@ -113,6 +114,10 @@ const pages = {
   '/og': () => '<!doctype html><html><head><meta property="og:image" content="https://img.example/og.jpg"></head><body></body></html>',
   '/twitter': () => '<!doctype html><html><head><meta name="twitter:image" content="https://img.example/tw.jpg"></head><body></body></html>',
   '/senza-immagine': () => '<!doctype html><html><head></head><body></body></html>',
+
+  // Player che chiede la playlist solo dopo il tasto play (link rinnovato dal telefono, LiveLink.kt)
+  '/player-tasto': () => `<!doctype html><html><body><div class="jw-icon-display" onclick="window.clicked = true"></div></body></html>`,
+  '/player-video': () => `<!doctype html><html><body><video></video></body></html>`,
 
   // Pagina di controllo di Cloudflare: non ha il player, ma il sito non è cambiato
   '/controllo': () => '<!doctype html><html><head><title>Just a moment...</title></head><body><div id="challenge-form"></div></body></html>',
@@ -370,4 +375,19 @@ test('player VixCloud: c’è window.masterPlaylist', async () => {
 test('pagina di controllo di Cloudflare: riconosciuta, non è un sito cambiato', async () => {
   assert.equal((await json('/controllo', PAGE_PROBE_JS)).challenge, true)
   assert.equal((await json('/og', PAGE_PROBE_JS)).challenge, false)
+})
+
+// --- Link rinnovato dal telefono: PLAYER_START_JS ---
+
+test('player: preme il tasto play o avvia il video', async () => {
+  const page = await browser.newPage()
+  try {
+    await page.goto(base + '/player-tasto')
+    assert.equal(await page.evaluate(PLAYER_START_JS), 'button')
+    assert.equal(await page.evaluate('window.clicked'), true)
+  } finally {
+    await page.close()
+  }
+  assert.equal(await run('/player-video', PLAYER_START_JS), 'video')
+  assert.equal(await run('/senza-immagine', PLAYER_START_JS), 'none')
 })
