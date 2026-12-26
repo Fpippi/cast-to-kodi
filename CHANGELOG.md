@@ -7,6 +7,12 @@ elenco diventa la descrizione della release. Prima della PR `develop` → `main`
 - **Y** (1.0.0 → 1.1.0) per le funzioni nuove;
 - **Z** (1.0.0 → 1.0.1) per le correzioni.
 
+## 2.7.1
+
+- **Video rifiutati, più indizi**: quando un sito rifiuta all'app la playlist che dà al browser, il diario degli errori
+  annota quali intestazioni ha mandato l'app e cosa ha risposto il sito (senza cookie, token, indirizzi né il modello del
+  telefono). *⋮ → Impostazioni → Aiuto → Segnala un problema* lo condivide e aiuta a capire se si può sistemare.
+
 ## 2.7.0
 
 - **Fire TV o altro dispositivo**: al primo avvio l'app chiede su cosa gira Kodi (Fire TV, Android TV o Google TV,

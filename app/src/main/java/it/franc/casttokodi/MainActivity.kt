@@ -1441,6 +1441,8 @@ class MainActivity : Activity() {
     // dopo il browser, il telefono e Kodi ricevono 403. Le playlist .m3u8 le scarica l'app al posto del WebView, con i
     // suoi header e cookie, e se ne tiene una copia per l'invio a Kodi. null (il WebView fa da sé) se qualcosa va storto
     // o se il sito risponde con un errore.
+    private val refusalLogged: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
+
     private fun capturePlaylist(request: WebResourceRequest): WebResourceResponse? = try {
         val url = request.url.toString()
         val conn = URL(url).openConnection() as HttpURLConnection
@@ -1450,11 +1452,13 @@ class MainActivity : Activity() {
         request.requestHeaders.forEach { (name, value) -> if (!name.equals("Accept-Encoding", true)) conn.setRequestProperty(name, value) }
         val referer = request.requestHeaders["Referer"] ?: pageUrl
         val origin = originOf(referer)
+        val added = mutableListOf<String>()
         if (origin != null && origin != originOf(url) && request.requestHeaders.keys.none { it.equals("Origin", true) }) {
             conn.setRequestProperty("Origin", origin)
+            added += "Origin"
         }
         val cookies = CookieManager.getInstance()
-        cookies.getCookie(url)?.let { conn.setRequestProperty("Cookie", it) }
+        cookies.getCookie(url)?.let { conn.setRequestProperty("Cookie", it); added += "Cookie" }
         val code = conn.responseCode
         val body = (if (code < 400) conn.inputStream else conn.errorStream)?.use { it.readBytes() } ?: ByteArray(0)
         conn.headerFields["Set-Cookie"]?.forEach { cookies.setCookie(url, it) }
@@ -1462,6 +1466,12 @@ class MainActivity : Activity() {
             // Rifiutata all'app ma forse non al WebView (header che solo il browser manda: 2026-12-26, vidxgo dava 403
             // all'app e il player sul telefono non partiva più). Il WebView riprova da sé, senza copia per Kodi.
             streams.refused(url, "HTTP $code")
+            // Nel diario, una volta per sito finché l'app è aperta: cosa ha chiesto l'app e cosa ha risposto il sito (#65)
+            val host = request.url.host.orEmpty()
+            if (refusalLogged.add(host)) ErrorLog.record(
+                tr("Playlist rifiutata all'app", "Playlist refused to the app"),
+                refusalDetail(host, code, request.requestHeaders, added, conn.headerFields, body),
+            )
             null
         } else {
             streams.capture(url, body, conn.url.toString())
