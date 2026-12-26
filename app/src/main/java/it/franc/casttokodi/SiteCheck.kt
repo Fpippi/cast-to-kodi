@@ -13,6 +13,27 @@ const val PAGE_PROBE_JS = """(function () {
   function count(s) { try { return document.querySelectorAll(s).length; } catch (e) { return -1; } }
   function keys(v) { try { var o = JSON.parse(v || 'null'); return o && typeof o == 'object' ? Object.keys(o).slice(0, 30) : []; } catch (e) { return ['?']; } }
   function size(v) { try { var o = JSON.parse(v || 'null'); return Array.isArray(o) ? o.length : -1; } catch (e) { return -1; } }
+  // Gli elementi fatti dal sito (nome con il trattino, come <video-player>) con i nomi dei loro attributi, senza valori
+  function custom(doc) {
+    var seen = {};
+    Array.prototype.forEach.call(doc.querySelectorAll('*'), function (e) {
+      var name = e.tagName.toLowerCase();
+      if (name.indexOf('-') < 0 || seen[name] || Object.keys(seen).length >= 15) return;
+      seen[name] = name + '(' + Array.prototype.map.call(e.attributes, function (a) { return a.name; }).slice(0, 12).join(' ') + ')';
+    });
+    return Object.keys(seen).map(function (k) { return seen[k]; });
+  }
+  // La pagina riletta come fanno gli script (XHR con gli stessi cookie): il player può esserci lì e non in quella
+  // aperta, dove il sito lo sostituisce con quello che disegna
+  function fetched() {
+    try {
+      var x = new XMLHttpRequest();
+      x.open('GET', location.href, false);
+      x.send();
+      var doc = new DOMParser().parseFromString(x.responseText || '', 'text/html');
+      return { status: x.status, length: (x.responseText || '').length, custom: custom(doc), episodes: doc.querySelectorAll('[episodes]').length };
+    } catch (e) { return { status: -1, length: 0, custom: [], episodes: 0 }; }
+  }
   try {
     var p = document.querySelector('video-player');
     var t = document.title || '';
@@ -36,7 +57,9 @@ const val PAGE_PROBE_JS = """(function () {
       episodes: p ? size(p.getAttribute('episodes')) : -1,
       frames: frames,
       master: typeof window.masterPlaylist,
-      length: document.documentElement.outerHTML.length
+      length: document.documentElement.outerHTML.length,
+      custom: custom(document),
+      fetched: /^\/anime\//.test(location.pathname) ? fetched() : null
     });
   } catch (e) {
     return JSON.stringify({ error: String(e) });
@@ -55,18 +78,26 @@ data class PageProbe(
     val frames: List<String>,
     val master: String,
     val length: Int,
+    // Elementi del sito (nome con il trattino) con i loro attributi, nella pagina aperta e in quella riletta
+    val custom: List<String> = emptyList(),
+    val fetched: FetchedPage? = null,
 )
+
+// La pagina riletta da PAGE_PROBE_JS: stato HTTP, lunghezza, elementi del sito, quanti hanno l'attributo episodes
+data class FetchedPage(val status: Int, val length: Int, val custom: List<String>, val episodes: Int)
 
 // Il risultato di PAGE_PROBE_JS così come lo dà evaluateJavascript (già tolto dalla stringa JSON). null se non si legge
 fun parseProbe(json: String?): PageProbe? {
     if (json == null) return null
     val o = runCatching { JSONObject(json) }.getOrNull() ?: return null
     if (o.has("error")) return null
-    fun list(name: String) = o.optJSONArray(name)?.let { a -> List(a.length()) { a.optString(it) } }.orEmpty()
+    fun list(name: String, from: JSONObject = o) = from.optJSONArray(name)?.let { a -> List(a.length()) { a.optString(it) } }.orEmpty()
+    val fetched = o.optJSONObject("fetched")?.let { FetchedPage(it.optInt("status", -1), it.optInt("length"), list("custom", it), it.optInt("episodes")) }
     val counts = o.optJSONObject("counts")?.let { c -> c.keys().asSequence().associateWith { key -> c.optInt(key) } }.orEmpty()
     return PageProbe(
         o.optString("path"), o.optString("title"), o.optBoolean("challenge"), counts.toSortedMap(),
         list("attributes"), list("anime"), o.optInt("episodes", -1), list("frames"), o.optString("master"), o.optInt("length"),
+        list("custom"), fetched,
     )
 }
 
@@ -126,6 +157,11 @@ fun probeSummary(probe: PageProbe?): String {
         probe.frames.takeIf { it.isNotEmpty() }?.let { tr("Riquadri: ", "Frames: ") + it.joinToString(", ") },
         "window.masterPlaylist: ${probe.master}",
         tr("Lunghezza della pagina: ${probe.length}", "Page length: ${probe.length}"),
+        probe.custom.takeIf { it.isNotEmpty() }?.let { tr("Elementi del sito: ", "Site elements: ") + it.joinToString(", ") },
+        probe.fetched?.let { f ->
+            tr("Pagina riletta: HTTP ${f.status}, ${f.length} caratteri, ${f.episodes} con episodes", "Page read again: HTTP ${f.status}, ${f.length} characters, ${f.episodes} with episodes") +
+                (if (f.custom.isNotEmpty()) tr(", elementi del sito: ", ", site elements: ") + f.custom.joinToString(", ") else "")
+        },
     ).joinToString("\n")
 }
 

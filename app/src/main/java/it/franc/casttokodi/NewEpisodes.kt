@@ -94,9 +94,11 @@ fun afterCheck(waiting: Int?, check: EpisodeCheck, answer: CheckAnswer): Pair<In
 }
 
 // Gli episodi dell'elemento <video-player episodes="[…]"> di una pagina (l'attributo è JSON con l'HTML escapato):
-// numero e id, solo i numeri interi. null se la pagina non ha il player
+// numero e id, solo i numeri interi. null se la pagina non ha il player. Se <video-player> non c'è (2026-12-26, diario
+// di Pippo) va bene un altro elemento con l'attributo episodes, come negli script della pagina (EPISODE_INFO_JS)
 fun playerEpisodes(html: String): List<Pair<Int, String>>? {
-    val tag = Regex("<video-player\\b[^>]*>", RegexOption.IGNORE_CASE).find(html)?.value ?: return null
+    val tag = (Regex("<video-player\\b[^>]*>", RegexOption.IGNORE_CASE).find(html)
+        ?: Regex("<[a-z][a-z0-9-]*\\b[^>]*\\sepisodes\\s*=[^>]*>", RegexOption.IGNORE_CASE).find(html))?.value ?: return null
     val value = Regex("\\sepisodes\\s*=\\s*(\"([^\"]*)\"|'([^']*)')", RegexOption.IGNORE_CASE).find(tag)
         ?.let { it.groupValues[2].ifEmpty { it.groupValues[3] } } ?: return null
     val array = runCatching { JSONArray(htmlUnescape(value)) }.getOrNull() ?: return null

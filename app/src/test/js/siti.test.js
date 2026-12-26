@@ -67,6 +67,20 @@ const pages = {
     og: '<meta property="og:image" content="https://img.example/og.jpg">',
   }),
   '/anime/66-vuota/1': () => '<!doctype html><html><body><p>Niente player</p></body></html>',
+  // Player con un altro nome ma gli stessi attributi
+  '/anime/77-altro-nome/102': () => animePage({ episode: 102 }).replace(/video-player/g, 'anime-player'),
+  '/anime/77-altro-nome/103': () => animePage({ episode: 103 }).replace(/video-player/g, 'anime-player'),
+  // Senza player nella pagina (diario di Pippo, 2026-12-26): solo il riquadro di VixCloud. Gli episodi dalle API del sito
+  '/anime/88-api/302': () => `<!doctype html><html><head><title>Serie API Episodio 2 Streaming SUB ITA</title>
+    <meta property="og:image" content="https://img.example/api.jpg"></head><body>
+    <iframe src="https://vix.example/embed/302?token=t"></iframe></body></html>`,
+  '/anime/88-api/301': () => '<!doctype html><html><body><iframe src="https://vix.example/embed/301"></iframe></body></html>',
+  '/info_api/88/': () => JSON.stringify({ episodes_count: 3 }),
+  '/info_api/88/1': () => JSON.stringify({ episodes: [{ id: 301, number: '1' }, { id: 302, number: '2' }, { id: 303, number: '3' }] }),
+  '/embed-url/303': () => 'https://vix.example/embed/303?token=u',
+  // Senza player e senza API: si prende almeno il riquadro, il numero dal titolo
+  '/anime/99-solo-riquadro/401': () => `<!doctype html><html><head><title>Altra Serie Episodio 7 Streaming</title></head><body>
+    <iframe src="https://vix.example/embed/401"></iframe></body></html>`,
 
   // Player VixCloud
   '/embed/1': () => `<!doctype html><html><body><script>
@@ -184,6 +198,38 @@ test('senza copertina né id: og:image, numero del primo episodio, conto dagli e
   assert.equal(info.first, '13')
 })
 
+test('player con un altro nome ma gli stessi attributi', async () => {
+  const info = await json('/anime/77-altro-nome/102', EPISODE_INFO_JS)
+  assert.equal(info.number, '2')
+  assert.equal(info.embed, 'https://vix.example/embed/102')
+  assert.deepEqual(info.next, { id: '103', number: '3' })
+})
+
+test('senza player: episodi dalle API del sito, player dal riquadro', async () => {
+  const info = await json('/anime/88-api/302', EPISODE_INFO_JS)
+  assert.deepEqual(info, {
+    title: 'Serie API',
+    id: '302',
+    number: '2',
+    count: 3,
+    next: { id: '303', number: '3' },
+    embed: 'https://vix.example/embed/302?token=t',
+    image: 'https://img.example/api.jpg',
+    mal: '',
+    anilist: '',
+    first: '1',
+    via: 'api',
+  })
+})
+
+test('senza player né API: il riquadro e il numero dal titolo', async () => {
+  const info = await json('/anime/99-solo-riquadro/401', EPISODE_INFO_JS)
+  assert.equal(info.title, 'Altra Serie')
+  assert.equal(info.number, '7')
+  assert.equal(info.embed, 'https://vix.example/embed/401')
+  assert.equal(info.next, null)
+})
+
 test('pagina senza player: errore, non dati sbagliati', async () => {
   assert.deepEqual(await json('/anime/66-vuota/1', EPISODE_INFO_JS), { error: 'player' })
 })
@@ -204,6 +250,17 @@ test('episodi successivi vicino alla fine: solo quelli che ci sono', async () =>
   const result = await json('/anime/1234-fire-force/103', NEXT_EPISODES_JS.replace('COUNT', '3'))
   assert.deepEqual(result.next.map((e) => e.id), ['104'])
   assert.deepEqual(await json('/anime/1234-fire-force/104', NEXT_EPISODES_JS.replace('COUNT', '3')), { next: [] })
+})
+
+test('episodi successivi senza player: elenco dalle API, player di ognuno da /embed-url/', async () => {
+  assert.deepEqual(await json('/anime/88-api/301', NEXT_EPISODES_JS.replace('COUNT', '2')), {
+    next: [
+      { id: '302', number: '2', embed: null },
+      { id: '303', number: '3', embed: 'https://vix.example/embed/303?token=u' },
+    ],
+  })
+  assert.deepEqual((await json('/anime/77-altro-nome/102', NEXT_EPISODES_JS.replace('COUNT', '1'))).next,
+    [{ id: '103', number: '3', embed: 'https://vix.example/embed/103' }])
 })
 
 test('episodi successivi senza player o con un episodio che non è in elenco: errore', async () => {
@@ -293,6 +350,16 @@ test('pagina cambiata: niente player, riquadri con dominio e percorso ma senza t
   assert.equal(probe.episodes, -1)
   assert.deepEqual(probe.frames, [`${new URL(base).host}/wp-content/themes/tema/player/`])
   assert.ok(!JSON.stringify(probe).includes('url=abc'))
+})
+
+test('pagina senza player: elementi del sito e pagina riletta, per il diario', async () => {
+  const probe = await json('/anime/77-altro-nome/102', PAGE_PROBE_JS)
+  assert.deepEqual(probe.custom, ['anime-player(anime episodes embed_url)'])
+  assert.equal(probe.fetched.status, 200)
+  assert.equal(probe.fetched.episodes, 1)
+  assert.deepEqual(probe.fetched.custom, ['anime-player(anime episodes embed_url)'])
+  // Fuori dalle pagine /anime/ la pagina non si rilegge
+  assert.equal((await json('/og', PAGE_PROBE_JS)).fetched, null)
 })
 
 test('player VixCloud: c’è window.masterPlaylist', async () => {
