@@ -125,9 +125,10 @@ class BrowserFetchHeadersTest {
         requests.add("GET", "https://cdn.example/abcdefghijklmnopqrstuvwxyz0123/seg-1.ts", 1_000)
         requests.add("POST", "https://player.example/api/ping?token=x", 30_000)
         requests.add("POST", "https://player.example/api/ping?token=y", 90_000)
+        requests.add("GET", "https://cdn.example/zyxwvutsrqponmlkjihgfedcba3210/seg-9.ts", 95_000)
         assertFalse(requests.add("GET", "https://cdn.example/x/seg-2.ts", 200_000))
         val report = requests.report()
-        assertEquals("1s · GET cdn.example/…/seg-N.ts\n30–90s · 2× " + tr("ogni 60s", "every 60s") + " · POST player.example/api/ping?token", report)
+        assertEquals("1s · GET cdn.example/…A/seg-N.ts\n30–90s · 2× " + tr("ogni 60s", "every 60s") + " · POST player.example/api/ping?token\n95s · GET cdn.example/…B/seg-N.ts", report)
         assertFalse(report, "segreto" in report || "abcdefghij" in report)
     }
 }
