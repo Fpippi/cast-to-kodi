@@ -147,10 +147,13 @@ fun probeNote(name: String, code: Int, contentType: String?, data: ByteArray): S
 // telefono, ma il player nella pagina va avanti. Per capire se rinnova la playlist o manda un segnale che tiene vivo il
 // link, si annotano per qualche minuto le richieste della pagina, nella forma di requestShape: host e percorso, con i
 // pezzi lunghi (token) al posto di "…", i numeri come N e della query solo i nomi dei parametri. Niente valori.
-fun requestShape(method: String, url: String): String {
+// tokens: se c'è, ogni valore nascosto diverso prende una lettera (…A, …B), così si vede se il player cambia link
+// senza scriverne il valore.
+fun requestShape(method: String, url: String, tokens: MutableMap<String, Char>? = null): String {
     val uri = try { java.net.URI(url) } catch (e: Exception) { return "$method ?" }
     val path = (uri.rawPath ?: "").split('/').joinToString("/") { part ->
-        if (part.length > 24 || (part.length > 12 && part.none { it in "-._" } && part.count { it.isDigit() } > 3)) "…" else part.replace(Regex("\\d+"), "N")
+        if (part.length > 24 || (part.length > 12 && part.none { it in "-._" } && part.count { it.isDigit() } > 3))
+            "…" + (tokens?.let { known -> known.getOrPut(part) { 'A' + known.size % 26 } } ?: "") else part.replace(Regex("\\d+"), "N")
     }
     val query = uri.rawQuery?.split('&')?.map { it.substringBefore('=') }?.filter { it.isNotEmpty() }?.sorted()?.distinct()
         ?.joinToString("&")?.let { "?$it" }.orEmpty()
@@ -166,11 +169,12 @@ val PLAYER_REQUEST_STAGES = listOf(2, 4, 6)
 class PlayerRequests(private val start: Long, val window: Long = 6 * 60_000L) {
     private class Seen(val first: Long) { var last = first; var count = 1 }
     private val seen = LinkedHashMap<String, Seen>()
+    private val tokens = HashMap<String, Char>()
 
     // false quando la finestra è finita
     @Synchronized fun add(method: String, url: String, now: Long): Boolean {
         if (now - start > window) return false
-        val shape = requestShape(method, url)
+        val shape = requestShape(method, url, tokens)
         seen[shape]?.let { it.count++; it.last = now } ?: run { if (seen.size < 80) seen[shape] = Seen(now) }
         return true
     }
