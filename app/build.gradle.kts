@@ -11,11 +11,15 @@ android {
         applicationId = "it.franc.casttokodi"
         minSdk = 33 // uso personale, Android 13 o più recente
         targetSdk = 35
-        // Su GitHub Actions cresce a ogni build, così ogni APK si installa sopra il precedente
-        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 1
-        // Il nome è la prima sezione "## X.Y.Z" di CHANGELOG.md, la stessa che dà il nome alla release
+        // Su GitHub Actions cresce a ogni build, così ogni APK si installa sopra il precedente. La versione di prova
+        // (prova.yml) passa VERSION_CODE: il numero della prossima build di apk.yml, così sta sopra l'ultima release
+        // e la release vera che verrà dopo (stesso numero o più alto) si installa sopra la prova
+        versionCode = (System.getenv("VERSION_CODE") ?: System.getenv("GITHUB_RUN_NUMBER"))?.toInt() ?: 1
+        // Il nome è la prima sezione "## X.Y.Z" di CHANGELOG.md, la stessa che dà il nome alla release; la versione di
+        // prova aggiunge VERSION_SUFFIX (es. "-prova.3"), che il controllo degli aggiornamenti ignora
         versionName = rootProject.file("CHANGELOG.md").readLines()
-            .firstNotNullOf { Regex("^## (\\d+\\.\\d+\\.\\d+)").find(it)?.groupValues?.get(1) }
+            .firstNotNullOf { Regex("^## (\\d+\\.\\d+\\.\\d+)").find(it)?.groupValues?.get(1) } +
+            System.getenv("VERSION_SUFFIX").orEmpty()
     }
 
     // Su GitHub Actions la chiave arriva dai secrets (vedi apk.yml): stessa firma a ogni build,

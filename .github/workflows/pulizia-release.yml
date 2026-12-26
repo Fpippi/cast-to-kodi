@@ -1,6 +1,7 @@
 # Cancella le release vecchie e i loro tag, tenendo le più recenti (10 di default).
 # Si lancia a mano: Actions → Pulizia release → Run workflow. Con "prova" acceso elenca e basta.
 # La release "latest" è sempre tra le più recenti, quindi l'avviso di aggiornamento e Obtainium non cambiano.
+# Le pre-release (la "Versione di prova" di prova.yml) non contano e non si toccano: ognuna sostituisce la precedente.
 name: Pulizia release
 
 on:
@@ -30,9 +31,9 @@ jobs:
         run: |
           case "$TIENI" in ''|*[!0-9]*) echo "tieni deve essere un numero"; exit 1 ;; esac
           if [ "$TIENI" -lt 1 ]; then echo "Bisogna tenerne almeno una"; exit 1; fi
-          # Ordine per data di creazione, dalla più recente
+          # Ordine per data di creazione, dalla più recente, senza le pre-release
           gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
-            --jq '.[] | [.created_at, .tag_name, .name] | @tsv' | sort -r > release.tsv
+            --jq '.[] | select(.prerelease | not) | [.created_at, .tag_name, .name] | @tsv' | sort -r > release.tsv
           echo "Restano:"
           head -n "$TIENI" release.tsv | cut -f3
           echo

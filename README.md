@@ -86,6 +86,7 @@ The app talks to **Kodi**, not to the TV: it works on any device that runs Kodi 
 1. On every push to `main`, GitHub Actions builds the APK and publishes it as the release "Versione X.Y.Z" (tag `vX.Y.Z`), with the list of changes taken from [CHANGELOG.md](CHANGELOG.md) (in Italian). From the phone open [releases/latest](https://github.com/Fpippi/cast-to-kodi/releases/latest) and download `CastToKodi.apk`.
 2. Builds are signed with a fixed key (repo secrets `KEYSTORE_BASE64` and `KEYSTORE_PASSWORD`; the original is not in the repo), so each APK installs over the previous one. If the key is lost a new one is needed, and the app must be uninstalled once.
 3. 🔔 On startup the app tells you if there is a new version, with what's new: **Update** downloads it and installs it over the old one (the first time Android asks you to allow Couch Cast to install apps). **Obtainium** with the repo address works too.
+4. 🧪 **Test version** (to try what's on `develop` before it's released): *Actions → Versione di prova → Run workflow* (branch `develop`), wait a few minutes, then from the phone download [CastToKodi.apk of the test version](https://github.com/Fpippi/cast-to-kodi/releases/download/prova/CastToKodi.apk). It's a pre-release that replaces the previous one, signed with the same key, so it installs over the app; nobody else gets an update notice and `releases/latest` stays on the real release, which then installs over the test version.
 
 <details>
 <summary>💻 With a PC and Android Studio (alternative)</summary>
