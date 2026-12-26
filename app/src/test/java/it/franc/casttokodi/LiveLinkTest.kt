@@ -104,4 +104,13 @@ class LiveLinkTest {
         assertTrue(needsLiveLink("https://cdn.v3.media-1.d2b.you:8443/x/master.m3u8", null))
         assertFalse(needsLiveLink("https://vixcloud.co/playlist/1?token=x", "https://vixcloud.co/embed/1"))
     }
+
+    @Test
+    fun paginaDelPlayerDaRiaprire() {
+        val frames = mapOf("https://v.vidxgo.co" to "https://v.vidxgo.co/e/abc123?lang=it")
+        val page = "https://sito.example/watch/42"
+        assertEquals("https://v.vidxgo.co/e/abc123?lang=it", playerPage("https://v.vidxgo.co/", frames, page))
+        assertEquals("https://v.vidxgo.co/e/zzz", playerPage("https://v.vidxgo.co/e/zzz", frames, page))
+        assertEquals(page, playerPage("https://altro.example/", frames, page))
+    }
 }

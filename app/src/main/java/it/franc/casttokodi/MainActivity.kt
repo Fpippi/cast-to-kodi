@@ -841,6 +841,11 @@ class MainActivity : Activity() {
             // Chiamato su un thread di background per ogni risorsa, anche dentro gli iframe e per le XHR dei player
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 watchPlayerRequest(request)
+                // Pagine aperte negli iframe (i player): da riaprire per rinnovare un link che scade (#65, playerPage)
+                if (!request.isForMainFrame && request.method == "GET" && request.requestHeaders["Accept"].orEmpty().contains("text/html")) {
+                    val frame = request.url.toString()
+                    originOf(frame)?.let { playerFrames[it] = frame }
+                }
                 if (isVideoPath(request.url.path)) {
                     val referer = request.requestHeaders["Referer"] ?: pageUrl
                     val video = request.url.toString()
@@ -1421,7 +1426,7 @@ class MainActivity : Activity() {
         if (live && needsLiveLink(url, referer)) {
             val page = pageUrl
             streams.liveLink(url, streamHeaders(url, referer, userAgent))?.let { (link, file) ->
-                startLiveLink(link, referer, page, userAgent, title)
+                startLiveLink(link, playerPage(referer, playerFrames, page), page, userAgent, title)
                 rememberTitle(queueKey(file), title)
                 return JSONObject().put("file", file)
             }
@@ -1449,15 +1454,28 @@ class MainActivity : Activity() {
     // embed = pagina del player (Referer della playlist), page = pagina del sito che la conteneva
     private fun startLiveLink(link: LiveLink, embed: String, page: String, userAgent: String, title: String) {
         LinkKeeper.start(applicationContext, link, title)
+        ErrorLog.record(tr("Link rinnovato dal telefono: avviato", "Link renewed by the phone: started"), Uri.parse(embed).host.orEmpty())
+        // La notifica dei rinnovi: senza il permesso Android la nasconde (quella del player di Kodi invece si vede)
+        runOnUiThread {
+            if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 65)
+        }
         var lastLogged: String? = null
         link.keepAlive(
             every = LIVE_LINK_EVERY, retry = LIVE_LINK_RETRY, idle = LIVE_LINK_IDLE,
+            first = LIVE_LINK_FIRST,
             fetchMaster = { freshMaster(embed, page, userAgent) },
             onUpdate = {
                 LinkKeeper.update(applicationContext)
                 val error = link.lastError
-                if (error != null && error != lastLogged) ErrorLog.record(tr("Link non rinnovato", "Link not renewed"), "${Uri.parse(embed).host}\n$error")
+                if (error != null && error != lastLogged) ErrorLog.record(tr("Link non rinnovato", "Link not renewed"), "${Uri.parse(embed).host}${Uri.parse(embed).path}\n$error")
                 lastLogged = error
+                // Anche nell'app, se è aperta: l'esito del primo rinnovo arriva pochi secondi dopo l'invio
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed && hasWindowFocus()) toast(
+                        if (error != null) tr("Link non rinnovato: $error", "Link not renewed: $error")
+                        else tr("Link del film rinnovato (${link.refreshes})", "Movie link renewed (${link.refreshes})"))
+                }
             },
             onEnd = {
                 LinkKeeper.end(applicationContext, link)
@@ -1540,6 +1558,7 @@ class MainActivity : Activity() {
     // #65: il link dei pezzi scade dopo ~3 minuti, ma il player sul telefono va avanti. Per capire come (playlist
     // riletta? segnale periodico?) si registra la forma delle richieste della pagina dal primo video per 6 minuti,
     // senza valori (requestShape), e la si scrive nel diario a tappe, così serve anche un diario mandato presto.
+    private val playerFrames = java.util.concurrent.ConcurrentHashMap<String, String>()
     @Volatile private var playerRequests: PlayerRequests? = null
     @Volatile private var playerRequestsDone = false
 

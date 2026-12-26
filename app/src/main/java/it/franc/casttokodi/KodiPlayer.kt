@@ -160,7 +160,10 @@ class KodiPlayer : Service() {
         val text = mediaText(playing, shows, KodiAccess.titles(prefs), prefs.getString("name", "").orEmpty())
         // Con il timer di spegnimento attivo, la sua ora (anche sulla schermata di blocco)
         val timer = prefs.getLong("timerAt", 0).takeIf { it > System.currentTimeMillis() / 1000 }
-        show(playing, timer?.let { MediaText(text.title, "${text.subtitle} · timer ${clockAt(it)}") } ?: text, pictureOfFile(shows, playing.file))
+        // Film con il link rinnovato dal telefono (#65): come va, qui dove si vede sempre (anche senza il permesso delle notifiche)
+        val live = LinkKeeper.current?.let { " · " + liveLinkShort(it.refreshes, it.asked) }.orEmpty()
+        val shown = timer?.let { MediaText(text.title, "${text.subtitle} · timer ${clockAt(it)}") } ?: text
+        show(playing, MediaText(shown.title, shown.subtitle + live), pictureOfFile(shows, playing.file))
         return true
     }
 

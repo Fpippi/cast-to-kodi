@@ -111,3 +111,7 @@ fun liveLinkStatus(refreshes: Int, lastAt: String, asked: Int, error: String?): 
     append(tr(" · Kodi ha chiesto $asked pezzi", " · Kodi asked for $asked segments"))
     if (error != null) append("\n").append(tr("Ultimo rinnovo non riuscito: $error", "Last renewal failed: $error"))
 }
+
+// Lo stesso in breve, accanto al nome di Kodi nel player della tendina (KodiPlayer)
+fun liveLinkShort(refreshes: Int, asked: Int): String =
+    tr("link rinnovato $refreshes volte, $asked pezzi", "link renewed $refreshes times, $asked segments")

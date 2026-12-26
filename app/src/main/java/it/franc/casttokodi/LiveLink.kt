@@ -77,11 +77,12 @@ class LiveLink(
 
     // Rinnova ogni `every` ms finché stop() o finché Kodi non chiede pezzi da `idle` ms; dopo un errore riprova
     // dopo `retry`. fetchMaster dà la master nuova (corpo e indirizzo), onUpdate a ogni giro (per la notifica).
+    // Il primo giro dopo `first` ms, così l'esito si vede subito dopo l'invio
     fun keepAlive(
         every: Long, retry: Long, idle: Long, fetchMaster: () -> Pair<ByteArray, String>,
-        onUpdate: () -> Unit = {}, onEnd: () -> Unit = {},
+        onUpdate: () -> Unit = {}, onEnd: () -> Unit = {}, first: Long = every,
     ) = thread(isDaemon = true, name = "live-link") {
-        var wait = every
+        var wait = first
         while (!stopped) {
             try { Thread.sleep(wait) } catch (e: InterruptedException) { break }
             if (stopped) break
@@ -129,6 +130,17 @@ class LiveLink(
 const val LIVE_LINK_EVERY = 90_000L
 const val LIVE_LINK_RETRY = 20_000L
 const val LIVE_LINK_IDLE = 10 * 60_000L
+const val LIVE_LINK_FIRST = 5_000L
+
+// La pagina del player da riaprire per una playlist nuova. Il Referer della playlist di solito è solo l'origine del
+// player (https://v.vidxgo.co/: il browser per le richieste verso un altro dominio non manda il percorso), e lì non c'è
+// nessun player (prova.7: "play: none"): si usa allora l'ultimo iframe aperto da quell'origine (frames: origine →
+// indirizzo), se no la pagina del sito che lo conteneva.
+fun playerPage(referer: String, frames: Map<String, String>, page: String): String {
+    val uri = try { URI(referer) } catch (e: Exception) { return page }
+    if (!uri.path.isNullOrEmpty() && uri.path != "/") return referer
+    return originOf(referer)?.let { frames[it] } ?: page
+}
 
 // Gli indirizzi assoluti dei pezzi di una playlist, in ordine
 fun segmentUrls(media: String, mediaUrl: String): List<String> {
