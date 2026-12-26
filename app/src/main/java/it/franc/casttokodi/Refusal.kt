@@ -119,3 +119,26 @@ fun segmentNote(label: String, host: String, method: String?, contentType: Strin
     decrypted?.let { lines += tr("Decifrato: ${head(it)} · ${ts(it)}", "Decrypted: ${head(it)} · ${ts(it)}") }
     return lines.joinToString("\n")
 }
+
+// 2.7.5: il telefono riceve pezzi MPEG-TS normali, ma ffmpeg di Kodi apre 6 pezzi audio e non ne riconosce nessuno.
+// Lo stesso comportamento si ottiene con un server che risponde 200 con una pagina invece del pezzo (provato con
+// ffmpeg 6.1): con un 403 ffmpeg scriverebbe "Failed to open segment". Quindi il CDN dà a Kodi qualcos'altro. Qui lo
+// stesso pezzo si chiede togliendo una cosa alla volta, per vedere quale manca a Kodi: i cookie (ffmpeg li manda solo al
+// dominio a cui Kodi li lega, cioè il telefono), Origin e Sec-Fetch, tutto tranne lo User-Agent. Più le intestazioni che
+// ffmpeg aggiunge da sé (Range, Icy-MetaData).
+fun segmentRequestVariants(headers: List<Pair<String, String>>): List<Pair<String, List<Pair<String, String>>>> {
+    fun without(vararg names: String) = headers.filterNot { (name, _) -> names.any { name.equals(it, true) } || (names.contains("Sec-Fetch") && name.startsWith("Sec-Fetch", true)) }
+    return listOf(
+        tr("come ffmpeg (Range, Icy-MetaData)", "like ffmpeg (Range, Icy-MetaData)") to headers + listOf("Range" to "bytes=0-", "Icy-MetaData" to "1"),
+        tr("senza cookie", "without cookies") to without("Cookie"),
+        tr("senza Origin e Sec-Fetch", "without Origin and Sec-Fetch") to without("Origin", "Sec-Fetch"),
+        tr("solo User-Agent", "User-Agent only") to headers.filter { it.first.equals("User-Agent", true) },
+    )
+}
+
+// Una riga per una delle prove di segmentRequestVariants: stato, tipo, se è MPEG-TS, e i primi byte se non lo è
+fun probeNote(name: String, code: Int, contentType: String?, data: ByteArray): String {
+    val ts = data.size >= 377 && data[tsStart(data)] == 0x47.toByte() && data[tsStart(data) + 188] == 0x47.toByte()
+    val what = if (ts) "MPEG-TS" else tr("non MPEG-TS, inizio ", "not MPEG-TS, start ") + data.take(8).joinToString(" ") { "%02x".format(it) }
+    return "$name: HTTP $code · ${contentType ?: "?"} · $what"
+}

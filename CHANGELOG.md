@@ -7,6 +7,12 @@ elenco diventa la descrizione della release. Prima della PR `develop` → `main`
 - **Y** (1.0.0 → 1.1.0) per le funzioni nuove;
 - **Z** (1.0.0 → 1.0.1) per le correzioni.
 
+## 2.7.6
+
+- **Video con l'audio a parte, ancora più indizi**: nel diario, accanto al primo pezzo, l'app scrive cosa risponde il
+  sito se lo stesso pezzo si chiede senza cookie, senza alcune intestazioni o come lo chiede Kodi. Serve a capire cosa
+  manca a Kodi per ricevere i pezzi giusti.
+
 ## 2.7.5
 
 - **Riprendi su Kodi ed episodio dopo, sui siti di anime con player VixCloud**: funzionano anche se il sito cambia il
