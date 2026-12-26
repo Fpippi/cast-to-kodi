@@ -113,4 +113,21 @@ class BrowserFetchHeadersTest {
         assertEquals("cookie tolti: HTTP 200 · video/MP2T · MPEG-TS", probeNote("cookie tolti", 200, "video/MP2T", ts))
         assertEquals("x: HTTP 200 · text/html · non MPEG-TS, inizio 3c 68 74 6d 6c 3e", probeNote("x", 200, "text/html", "<html>".toByteArray()))
     }
+
+    @Test
+    fun richiesteDelPlayerSenzaToken() {
+        assertEquals(
+            "GET cdn.v3.example:8443/…/seg-N-vN-aN.ts",
+            requestShape("GET", "https://cdn.v3.example:8443/jj2c5guq32dbnaolm76swi4m67ijg55qg2gzt55tvuhb62bmhagyyv5pdnra/seg-130-v1-a1.ts"),
+        )
+        assertEquals("POST player.example/api/ping?id&token", requestShape("POST", "https://player.example/api/ping?token=segreto&id=42"))
+        val requests = PlayerRequests(start = 0, window = 100_000)
+        requests.add("GET", "https://cdn.example/abcdefghijklmnopqrstuvwxyz0123/seg-1.ts", 1_000)
+        requests.add("POST", "https://player.example/api/ping?token=x", 30_000)
+        requests.add("POST", "https://player.example/api/ping?token=y", 90_000)
+        assertFalse(requests.add("GET", "https://cdn.example/x/seg-2.ts", 200_000))
+        val report = requests.report()
+        assertEquals("1s · GET cdn.example/…/seg-N.ts\n30–90s · 2× " + tr("ogni 60s", "every 60s") + " · POST player.example/api/ping?token", report)
+        assertFalse(report, "segreto" in report || "abcdefghij" in report)
+    }
 }

@@ -14,6 +14,8 @@ elenco diventa la descrizione della release. Prima della PR `develop` → `main`
   di errore al posto del pezzo). Ora l'app li manda con il prefisso che Kodi lascia passare.
 - **Diario**: dopo *Manda a Kodi* il telefono riprova a 1, 3, 5 e 8 minuti il pezzo che Kodi starebbe scaricando e
   scrive nel diario cosa risponde il server, per capire perché alcuni film saltano in avanti e si chiudono dopo pochi minuti.
+- **Diario**: per qualche minuto dopo l'avvio del player sul telefono l'app annota quali richieste fa la pagina (solo
+  indirizzi senza token né valori), per capire come il player tiene valido il link del video.
 
 ## 2.7.6
 

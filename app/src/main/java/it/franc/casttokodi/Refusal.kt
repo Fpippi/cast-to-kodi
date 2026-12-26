@@ -142,3 +142,43 @@ fun probeNote(name: String, code: Int, contentType: String?, data: ByteArray): S
     val what = if (ts) "MPEG-TS" else tr("non MPEG-TS, inizio ", "not MPEG-TS, start ") + data.take(8).joinToString(" ") { "%02x".format(it) }
     return "$name: HTTP $code · ${contentType ?: "?"} · $what"
 }
+
+// Diagnosi (#65, 2026-12-26): il link dei pezzi del player vidxgo smette di valere dopo circa 3 minuti, per Kodi e per il
+// telefono, ma il player nella pagina va avanti. Per capire se rinnova la playlist o manda un segnale che tiene vivo il
+// link, si annotano per qualche minuto le richieste della pagina, nella forma di requestShape: host e percorso, con i
+// pezzi lunghi (token) al posto di "…", i numeri come N e della query solo i nomi dei parametri. Niente valori.
+fun requestShape(method: String, url: String): String {
+    val uri = try { java.net.URI(url) } catch (e: Exception) { return "$method ?" }
+    val path = (uri.rawPath ?: "").split('/').joinToString("/") { part ->
+        if (part.length > 24 || (part.length > 12 && part.none { it in "-._" } && part.count { it.isDigit() } > 3)) "…" else part.replace(Regex("\\d+"), "N")
+    }
+    val query = uri.rawQuery?.split('&')?.map { it.substringBefore('=') }?.filter { it.isNotEmpty() }?.sorted()?.distinct()
+        ?.joinToString("&")?.let { "?$it" }.orEmpty()
+    val port = if (uri.port == -1) "" else ":${uri.port}"
+    return "$method ${uri.host ?: "?"}$port$path$query"
+}
+
+// Le richieste di un player per window millisecondi da start: per ogni forma quante volte, la prima e l'ultima (secondi
+// dall'inizio) e, se si ripete, ogni quanto. In ordine di prima comparsa.
+// Minuti dopo il primo video in cui il diario riceve le richieste del player viste fin lì
+val PLAYER_REQUEST_STAGES = listOf(2, 4, 6)
+
+class PlayerRequests(private val start: Long, val window: Long = 6 * 60_000L) {
+    private class Seen(val first: Long) { var last = first; var count = 1 }
+    private val seen = LinkedHashMap<String, Seen>()
+
+    // false quando la finestra è finita
+    @Synchronized fun add(method: String, url: String, now: Long): Boolean {
+        if (now - start > window) return false
+        val shape = requestShape(method, url)
+        seen[shape]?.let { it.count++; it.last = now } ?: run { if (seen.size < 80) seen[shape] = Seen(now) }
+        return true
+    }
+
+    @Synchronized fun report(): String = seen.entries.joinToString("\n") { (shape, s) ->
+        val first = (s.first - start) / 1000
+        val last = (s.last - start) / 1000
+        if (s.count == 1) "${first}s · $shape"
+        else "${first}–${last}s · ${s.count}× " + tr("ogni ${(last - first) / (s.count - 1)}s", "every ${(last - first) / (s.count - 1)}s") + " · $shape"
+    }
+}
