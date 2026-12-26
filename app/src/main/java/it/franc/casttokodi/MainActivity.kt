@@ -1433,6 +1433,8 @@ class MainActivity : Activity() {
         if (referer.isNotBlank()) headers.add(0, "Referer" to referer)
         val origin = originOf(referer)
         if (origin != null && origin != originOf(url)) headers += "Origin" to origin
+        // Sec-Fetch-* e lingua, come il player nel browser: il CDN di vidxgo rifiuta le richieste senza (#65)
+        headers += browserFetchHeaders(url, origin, headers.map { it.first }, Locale.getDefault().toLanguageTag())
         CookieManager.getInstance().getCookie(url)?.takeIf { it.isNotBlank() }?.let { headers += "Cookie" to it }
         return headers
     }
@@ -1456,6 +1458,12 @@ class MainActivity : Activity() {
         if (origin != null && origin != originOf(url) && request.requestHeaders.keys.none { it.equals("Origin", true) }) {
             conn.setRequestProperty("Origin", origin)
             added += "Origin"
+        }
+        // Quelle che il browser aggiunge da solo e il WebView non mostra all'app (Sec-Fetch-*, lingua): vedi browserFetchHeaders
+        val present = request.requestHeaders.keys + added
+        browserFetchHeaders(url, origin, present, Locale.getDefault().toLanguageTag()).forEach { (name, value) ->
+            conn.setRequestProperty(name, value)
+            added += name
         }
         val cookies = CookieManager.getInstance()
         cookies.getCookie(url)?.let { conn.setRequestProperty("Cookie", it); added += "Cookie" }
