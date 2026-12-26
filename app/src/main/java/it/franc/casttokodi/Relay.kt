@@ -17,6 +17,8 @@ class Relay(private val keep: Int = 20) {
     // I file che qualcuno ha chiesto (anche con HEAD): il controllo dell'impianto guarda se Kodi ci arriva
     private val asked = HashSet<String>()
     private var server: ServerSocket? = null
+    // Indirizzi che rimandano altrove (302): prefisso → dove, dal resto del percorso. Vedi LiveLink
+    private val redirects = HashMap<String, (String) -> String?>()
 
     // Porta su cui risponde, il server parte al primo uso e resta finché vive l'app
     @Synchronized
@@ -40,6 +42,15 @@ class Relay(private val keep: Int = 20) {
         files[path] = Entry(body, type)
         while (files.size > keep) files.remove(files.keys.first())
     }
+
+    @Synchronized
+    fun redirect(prefix: String, target: (String) -> String?) { redirects[prefix] = target }
+
+    @Synchronized
+    fun stopRedirect(prefix: String) { redirects.remove(prefix) }
+
+    @Synchronized
+    private fun redirectFor(path: String): ((String) -> String?)? = redirects[path.substringBefore('/')]?.takeIf { '/' in path }
 
     @Synchronized
     private fun get(path: String): Entry? {
@@ -66,8 +77,15 @@ class Relay(private val keep: Int = 20) {
             val parts = request.split(" ")
             val method = parts.getOrNull(0).orEmpty()
             val path = parts.getOrNull(1).orEmpty().substringBefore('?').removePrefix("/")
-            val entry = get(path)
             val out = it.getOutputStream()
+            redirectFor(path)?.let { target ->
+                val location = target(path.substringAfter('/'))
+                out.write((if (location == null) "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    else "HTTP/1.1 302 Found\r\nLocation: $location\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").toByteArray())
+                out.flush()
+                return@use
+            }
+            val entry = get(path)
             if (entry == null || method !in setOf("GET", "HEAD")) {
                 out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
             } else {

@@ -7,6 +7,9 @@
     <!-- Player di Android per Kodi (KodiPlayer): servizio in primo piano con una MediaSession -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- Link che scade dopo pochi minuti (#65, LinkKeeper): CPU e Wi-Fi accesi a schermo spento mentre il telefono lo rinnova -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
 
     <!-- Aggiornamento con un tocco: l'app passa l'APK nuovo all'installatore (Android chiede il consenso la prima volta) -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
@@ -48,6 +51,11 @@
         <!-- Tasti di Kodi nella tendina e sulla schermata di blocco: lo avvia l'Activity quando Kodi riproduce -->
         <service
             android:name=".KodiPlayer"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+        <!-- Film con un link che scade dopo pochi minuti (#65): il telefono lo rinnova finché Kodi chiede pezzi -->
+        <service
+            android:name=".LinkKeeper"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
         <!-- Timer di spegnimento tenuto dal telefono, quando la Fire TV non risponde in ADB -->

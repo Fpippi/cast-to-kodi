@@ -268,4 +268,15 @@ class StreamsTest {
         assertTrue(staleLink(streams.capturedAge("https://cdn.example/a/master.m3u8", now = 3 * 60_000L)))
         assertFalse(staleLink(null))
     }
+
+    @Test
+    fun ultimaPlaylistPresaDopo() {
+        val streams = Streams(Relay()) { "127.0.0.1" }
+        streams.capture("https://a.example/1.m3u8", "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nv.m3u8".toByteArray(), "https://a.example/1.m3u8", now = 100)
+        streams.capture("https://b.example/2.m3u8", "#EXTM3U".toByteArray(), "https://b.example/2.m3u8", now = 300)
+        val master = { _: String, body: ByteArray -> "STREAM-INF" in String(body) }
+        assertEquals(null, streams.newestSince(150, master))
+        assertEquals("https://a.example/1.m3u8", streams.newestSince(50, master))
+        assertEquals("https://b.example/2.m3u8", streams.newestSince(150) { _, _ -> true })
+    }
 }

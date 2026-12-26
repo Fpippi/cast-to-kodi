@@ -59,6 +59,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.Window
 import android.view.WindowManager
@@ -841,6 +842,11 @@ class MainActivity : Activity() {
             // Chiamato su un thread di background per ogni risorsa, anche dentro gli iframe e per le XHR dei player
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 watchPlayerRequest(request)
+                // Pagine aperte negli iframe (i player): da riaprire per rinnovare un link che scade (#65, playerPage)
+                if (!request.isForMainFrame && request.method == "GET" && request.requestHeaders["Accept"].orEmpty().contains("text/html")) {
+                    val frame = request.url.toString()
+                    originOf(frame)?.let { playerFrames[it] = frame }
+                }
                 if (isVideoPath(request.url.path)) {
                     val referer = request.requestHeaders["Referer"] ?: pageUrl
                     val video = request.url.toString()
@@ -1348,7 +1354,7 @@ class MainActivity : Activity() {
                         expiryProblem(video.url, it)
                     }
                 } else {
-                    kodi.playNow(kodiItem(video.url, video.referer, userAgent, title, viaPhone = true, siteSubtitles) { subtitlesSent = it }.also { sentFile = it.getString("file") })
+                    kodi.playNow(kodiItem(video.url, video.referer, userAgent, title, viaPhone = true, siteSubtitles, live = true) { subtitlesSent = it }.also { sentFile = it.getString("file") })
                 }
             } catch (e: IOException) {
                 done { relocateKodi(host) { sendToKodi(video, queued, typed, page, name, anyAge = true) } }
@@ -1415,8 +1421,17 @@ class MainActivity : Activity() {
     // subtitles: i file di sottotitoli della pagina, che vanno con il video solo se passa dal telefono
     private fun kodiItem(
         url: String, referer: String, userAgent: String, title: String, viaPhone: Boolean = false,
-        subtitles: List<SiteSubtitle> = emptyList(), onSubtitles: (List<SubtitleTrack>) -> Unit = {},
+        subtitles: List<SiteSubtitle> = emptyList(), live: Boolean = false, onSubtitles: (List<SubtitleTrack>) -> Unit = {},
     ): JSONObject {
+        // Link che scade dopo pochi minuti (#65): il telefono lo rinnova per tutto il film (LiveLink, LinkKeeper)
+        if (live && needsLiveLink(url, referer)) {
+            val page = pageUrl
+            streams.liveLink(url, streamHeaders(url, referer, userAgent))?.let { (link, file) ->
+                startLiveLink(link, playerPage(referer, playerFrames, page), page, userAgent, title)
+                rememberTitle(queueKey(file), title)
+                return JSONObject().put("file", file)
+            }
+        }
         val file = streams.kodiFile(url, streamHeaders(url, referer, userAgent), viaPhone, subtitles, onSubtitles = onSubtitles, onSegments = { note ->
             // Video con l'audio a parte: com'è fatto il primo pezzo, una volta per sito finché l'app è aperta
             if (segmentsLogged.add(Uri.parse(url).host.orEmpty())) ErrorLog.record(tr("Pezzi del video", "Video segments"), note())
@@ -1434,6 +1449,196 @@ class MainActivity : Activity() {
         })
         rememberTitle(queueKey(file), title)
         return JSONObject().put("file", file)
+    }
+
+    // Rinnova il link del film su Kodi finché Kodi chiede pezzi; la notifica di LinkKeeper dice come va.
+    // embed = pagina del player (Referer della playlist), page = pagina del sito che la conteneva
+    private fun startLiveLink(link: LiveLink, embed: String, page: String, userAgent: String, title: String) {
+        LinkKeeper.start(applicationContext, link, title)
+        ErrorLog.record(tr("Link rinnovato dal telefono: avviato", "Link renewed by the phone: started"), Uri.parse(embed).host.orEmpty())
+        // La notifica dei rinnovi: senza il permesso Android la nasconde (quella del player di Kodi invece si vede)
+        runOnUiThread {
+            if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 65)
+        }
+        var lastLogged: String? = null
+        link.keepAlive(
+            every = LIVE_LINK_EVERY, retry = LIVE_LINK_RETRY, idle = LIVE_LINK_IDLE,
+            first = LIVE_LINK_FIRST,
+            fetchMaster = { freshMaster(embed, page, userAgent) },
+            onUpdate = {
+                LinkKeeper.update(applicationContext)
+                val error = link.lastError
+                if (error != null && error != lastLogged) ErrorLog.record(tr("Link non rinnovato", "Link not renewed"), "${Uri.parse(embed).host}${Uri.parse(embed).path}\n$error")
+                lastLogged = error
+                // Anche nell'app, se è aperta: l'esito del primo rinnovo arriva pochi secondi dopo l'invio
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed && hasWindowFocus()) toast(
+                        if (error != null) tr("Link non rinnovato: $error", "Link not renewed: $error")
+                        else tr("Link del film rinnovato (${link.refreshes})", "Movie link renewed (${link.refreshes})"))
+                }
+            },
+            onEnd = {
+                LinkKeeper.end(applicationContext, link)
+                ErrorLog.record(tr("Link rinnovato dal telefono: fine", "Link renewed by the phone: end"),
+                    tr("${link.refreshes} rinnovi, ${link.asked} pezzi chiesti da Kodi in ${(System.currentTimeMillis() - link.started) / 60_000} minuti",
+                        "${link.refreshes} renewals, ${link.asked} segments asked by Kodi in ${(System.currentTimeMillis() - link.started) / 60_000} minutes"))
+            },
+        )
+    }
+
+    // Una playlist nuova del player (#65). Si provano le strade di LIVE_WAYS, prima quella che ha funzionato l'ultima
+    // volta, e si prende la prima master che il player chiede. Su un thread di background. Com'è andata ogni strada
+    // finisce nel diario ("Rinnovo del link: strade provate"): le prime volte che falliscono e quando ne funziona una.
+    @Volatile private var liveWay: String? = null
+    @Volatile private var liveWaysLogged = 0
+    @Volatile private var embedProbed = false
+
+    private fun freshMaster(embed: String, page: String, userAgent: String): Pair<ByteArray, String> {
+        val lines = mutableListOf<String>()
+        for (way in liveWays(liveWay)) {
+            val (url, line) = try {
+                if (way == "ricarica") reloadedMaster(page) else hiddenPlayer(way, embed, page, userAgent)
+            } catch (e: Exception) { null to "$way: ${e.message ?: e.javaClass.simpleName}" }
+            lines += line
+            val copy = url?.let { streams.copy(it) }
+            if (copy != null) {
+                if (liveWay != way) {
+                    liveWay = way
+                    ErrorLog.record(tr("Rinnovo del link: strade provate", "Link renewal: ways tried"), lines.joinToString("\n"))
+                }
+                return copy
+            }
+        }
+        if (!embedProbed) { embedProbed = true; lines += embedHtml(embed, page, userAgent) }
+        if (liveWaysLogged < 3) {
+            liveWaysLogged++
+            ErrorLog.record(tr("Rinnovo del link: strade provate", "Link renewal: ways tried"), lines.joinToString("\n"))
+        }
+        throw IOException(tr("nessuna strada ha dato una playlist (${lines.size} provate)", "no way gave a playlist (${lines.size} tried)"))
+    }
+
+    // Una strada col WebView invisibile: attaccato alla finestra dietro a tutto, 1280×720 (un player può non partire
+    // in una vista staccata o di misura 0). Dà l'indirizzo della master presa (o null) e la riga per il diario.
+    private fun hiddenPlayer(way: String, embed: String, page: String, userAgent: String): Pair<String?, String> {
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val begun = System.currentTimeMillis()
+        var found: String? = null
+        var foundAfter = 0L
+        var hidden: WebView? = null
+        var started = "-"
+        var status = "-"
+        var finalUrl = "-"
+        var attached = "-"
+        var probe = "-"
+        val requests = java.util.concurrent.atomic.AtomicInteger()
+        val playlists = java.util.concurrent.atomic.AtomicInteger()
+        val refused = java.util.concurrent.atomic.AtomicInteger()
+        val hosts = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
+        runOnUiThread {
+            val view = WebView(this)
+            hidden = view
+            view.settings.javaScriptEnabled = true
+            view.settings.domStorageEnabled = true
+            view.settings.userAgentString = userAgent
+            view.settings.mediaPlaybackRequiresUserGesture = false
+            view.webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = !request.isRedirect
+
+                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                    requests.incrementAndGet()
+                    request.url.host?.let { if (hosts.size < 8) hosts += it }
+                    if (found != null || request.method != "GET" || !isHlsPath(request.url.path)) return null
+                    playlists.incrementAndGet()
+                    val response = capturePlaylist(request)
+                    if (response == null) refused.incrementAndGet()
+                    val url = request.url.toString()
+                    if (response != null && streams.copy(url)?.let { "#EXT-X-STREAM-INF" in String(it.first) || "#EXTINF" in String(it.first) } == true) {
+                        found = url
+                        foundAfter = System.currentTimeMillis() - begun
+                        latch.countDown()
+                    }
+                    return response
+                }
+
+                override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+                    if (request.isForMainFrame) status = response.statusCode.toString()
+                }
+
+                override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
+                    if (request.isForMainFrame) status = error.description.toString()
+                }
+
+                override fun onPageFinished(view: WebView, url: String?) {
+                    if (status == "-") status = "ok"
+                    finalUrl = withoutQuery(url)
+                    // Alcuni player chiedono la playlist solo dopo play: si prova qualche volta (solo nella pagina
+                    // principale: negli iframe di un altro dominio il codice dell'app non entra)
+                    for (delay in listOf(1_000L, 4_000L, 8_000L, 15_000L)) view.postDelayed({
+                        if (found == null) view.evaluateJavascript(PLAYER_START_JS) { started = it.trim('"') }
+                    }, delay)
+                }
+            }
+            (this.window.decorView as ViewGroup).addView(view, 0, FrameLayout.LayoutParams(1280, 720))
+            when (way) {
+                "iframe" -> view.loadUrl(embed, mapOf("Referer" to page))
+                "cornice" -> view.loadDataWithBaseURL(page, framePage(embed), "text/html", "utf-8", null)
+                else -> view.loadUrl(page)
+            }
+        }
+        latch.await(25, java.util.concurrent.TimeUnit.SECONDS)
+        val probed = java.util.concurrent.CountDownLatch(1)
+        runOnUiThread {
+            val view = hidden
+            if (view == null) probed.countDown()
+            else {
+                attached = "${if (view.isAttachedToWindow) tr("attaccato", "attached") else tr("staccato", "detached")} ${view.width}×${view.height}"
+                view.evaluateJavascript(LIVE_PROBE_JS) { probe = it.trim('"').replace("\\\"", "\""); probed.countDown() }
+            }
+        }
+        probed.await(3, java.util.concurrent.TimeUnit.SECONDS)
+        runOnUiThread { hidden?.let { (it.parent as? ViewGroup)?.removeView(it); it.destroy() } }
+        val outcome = if (found != null) tr("playlist presa in ${foundAfter / 1000} s", "playlist taken in ${foundAfter / 1000} s")
+            else tr("nessuna playlist in 25 s", "no playlist in 25 s")
+        val refusedText = if (refused.get() > 0) tr(" (${refused.get()} rifiutate)", " (${refused.get()} refused)") else ""
+        return found to "$way: $outcome · ${tr("pagina", "page")} $finalUrl · HTTP $status · play $started · $attached · " +
+            tr("richieste", "requests") + " ${requests.get()} (${hosts.joinToString()}) · m3u8 ${playlists.get()}$refusedText · $probe"
+    }
+
+    // La strada "ricarica": il WebView dell'app ricarica la pagina del film, se è ancora quella, e il suo
+    // capturePlaylist tiene la master nuova
+    private fun reloadedMaster(page: String): Pair<String?, String> {
+        if (pageUrl != page) return null to tr("ricarica: l'app non è più sulla pagina del film", "reload: the app is no longer on the movie page")
+        val begun = System.currentTimeMillis()
+        runOnUiThread { web.reload() }
+        while (System.currentTimeMillis() - begun < 25_000) {
+            Thread.sleep(500)
+            val url = streams.newestSince(begun) { url, body ->
+                needsLiveLink(url, null) && String(body).let { "#EXT-X-STREAM-INF" in it || "#EXTINF" in it }
+            }
+            if (url != null) return url to tr("ricarica: playlist presa in ${(System.currentTimeMillis() - begun) / 1000} s",
+                "reload: playlist taken in ${(System.currentTimeMillis() - begun) / 1000} s")
+        }
+        return null to tr("ricarica: nessuna playlist in 25 s", "reload: no playlist in 25 s")
+    }
+
+    // La pagina del player scaricata dal telefono (una volta sola): stato, tipo, peso e parole utili, mai il testo
+    private fun embedHtml(embed: String, page: String, userAgent: String): String = try {
+        val conn = URL(embed).openConnection() as HttpURLConnection
+        conn.connectTimeout = 10_000
+        conn.readTimeout = 10_000
+        conn.setRequestProperty("User-Agent", userAgent)
+        conn.setRequestProperty("Referer", originOf(page)?.let { "$it/" } ?: page)
+        conn.setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+        conn.setRequestProperty("Sec-Fetch-Dest", "iframe")
+        conn.setRequestProperty("Sec-Fetch-Mode", "navigate")
+        conn.setRequestProperty("Sec-Fetch-Site", "cross-site")
+        val code = conn.responseCode
+        val body = (if (code >= 400) conn.errorStream else conn.inputStream)?.use { it.readNBytes(1_000_000) } ?: ByteArray(0)
+        tr("html del player", "player html") + ": HTTP $code · ${conn.contentType ?: "-"} · ${body.size} byte · " +
+            tr("parole", "words") + ": ${embedWords(String(body)).joinToString().ifEmpty { "-" }}"
+    } catch (e: Exception) {
+        tr("html del player", "player html") + ": ${e.message ?: e.javaClass.simpleName}"
     }
 
     // I sottotitoli caricati dalla pagina aperta, con gli header del browser (da leggere sul thread principale)
@@ -1465,6 +1670,7 @@ class MainActivity : Activity() {
     // #65: il link dei pezzi scade dopo ~3 minuti, ma il player sul telefono va avanti. Per capire come (playlist
     // riletta? segnale periodico?) si registra la forma delle richieste della pagina dal primo video per 6 minuti,
     // senza valori (requestShape), e la si scrive nel diario a tappe, così serve anche un diario mandato presto.
+    private val playerFrames = java.util.concurrent.ConcurrentHashMap<String, String>()
     @Volatile private var playerRequests: PlayerRequests? = null
     @Volatile private var playerRequestsDone = false
 
