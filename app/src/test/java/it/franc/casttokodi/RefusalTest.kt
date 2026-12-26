@@ -60,3 +60,31 @@ class RefusalTest {
         assertEquals(listOf("token", "expired"), refusalWords("Token expired"))
     }
 }
+
+class BrowserFetchHeadersTest {
+    @Test
+    fun daUnAltroSito() {
+        val headers = browserFetchHeaders("https://cdn.example.you:8443/x/master.m3u8", "https://v.player.co", listOf("Referer", "Origin"), "it-IT")
+        assertEquals(
+            listOf("Sec-Fetch-Site" to "cross-site", "Sec-Fetch-Mode" to "cors", "Sec-Fetch-Dest" to "empty", "Accept-Language" to "it-IT,it;q=0.9"),
+            headers,
+        )
+    }
+
+    @Test
+    fun stessoSitoEStessaOrigine() {
+        assertEquals("same-site", browserFetchHeaders("https://cdn.player.co/a.m3u8", "https://v.player.co", emptyList(), "en")[0].second)
+        assertEquals("same-origin", browserFetchHeaders("https://v.player.co/a.m3u8", "https://v.player.co", emptyList(), "en")[0].second)
+    }
+
+    @Test
+    fun nonRipeteQuelleCheCiSono() {
+        val headers = browserFetchHeaders("https://cdn.x.you/a.m3u8", "https://v.player.co", listOf("sec-fetch-mode", "ACCEPT-LANGUAGE"), "it-IT")
+        assertEquals(listOf("Sec-Fetch-Site", "Sec-Fetch-Dest"), headers.map { it.first })
+    }
+
+    @Test
+    fun senzaPaginaNiente() {
+        assertEquals(emptyList<Pair<String, String>>(), browserFetchHeaders("https://cdn.x.you/a.mp4", null, emptyList(), "it-IT"))
+    }
+}
