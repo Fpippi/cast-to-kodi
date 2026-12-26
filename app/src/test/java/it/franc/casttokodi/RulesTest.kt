@@ -437,4 +437,23 @@ s2.ts
         assertTrue(brightness(IntArray(10) { 0xff808080.toInt() }) >= DARK_FRAME)
         assertEquals(0.0, brightness(IntArray(0)), 0.001)
     }
+
+    @Test
+    fun audioAParteQualitaMiglioreETracciaPredefinita() {
+        val master = "#EXTM3U\n#EXT-X-VERSION:4\n" +
+            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"eng\",URI=\"eng.m3u8\"\n" +
+            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"ita\",DEFAULT=YES,URI=\"ita.m3u8\"\n" +
+            "#EXT-X-STREAM-INF:BANDWIDTH=1,AUDIO=\"a\"\nlow.m3u8\n" +
+            "#EXT-X-STREAM-INF:SUBTITLES=\"s\",BANDWIDTH=9,AUDIO=\"a\"\nhigh.m3u8\n"
+        val variant = audioVariant(master, "https://x.com/v/m.m3u8")!!
+        assertEquals("https://x.com/v/high.m3u8", variant.video)
+        assertEquals("https://x.com/v/ita.m3u8", variant.audio)
+        assertEquals(
+            "#EXTM3U\n#EXT-X-VERSION:4\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"ita\",DEFAULT=YES,URI=\"http://p/a\"\n" +
+                "#EXT-X-STREAM-INF:BANDWIDTH=9,AUDIO=\"a\"\nhttp://p/v\n",
+            variant.master("http://p/v", "http://p/a"),
+        )
+        // Senza audio a parte resta bestVariant
+        assertNull(audioVariant("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nv.m3u8\n", "https://x.com/m.m3u8"))
+    }
 }
