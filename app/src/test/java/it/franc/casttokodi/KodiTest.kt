@@ -144,6 +144,15 @@ class KodiTest {
     }
 
     @Test
+    fun svuotaConKodiFermoSullaCoda() = FakeKodi().use { fake ->
+        // Video della coda non partito: Kodi è fermo ma tiene la posizione e rifiuta di toglierla
+        fake.playlist += listOf("a", "b", "c")
+        fake.position = 1
+        Kodi(fake.host, "").clearQueue(-1)
+        assertEquals(listOf("b"), fake.playlist)
+    }
+
+    @Test
     fun codaVuotaEKodiFermo() = FakeKodi().use { fake ->
         val kodi = Kodi(fake.host, "")
         val (state, items) = kodi.queue()

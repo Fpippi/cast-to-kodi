@@ -210,7 +210,9 @@ class Kodi(val host: String, val auth: String) {
     fun clearQueue(current: Int) {
         val total = (call("Playlist.GetItems", playlist()) as? JSONObject)?.optJSONObject("limits")?.optInt("total") ?: 0
         // Dal fondo, così le posizioni ancora da togliere non si spostano
-        for (i in total - 1 downTo 0) if (i != current) remove(i)
+        // Kodi rifiuta (Invalid params) anche il video della sua posizione corrente quando è fermo, per esempio dopo un
+        // video che non è partito (diario di Pippo, 2026-12-26): quello resta e si tolgono gli altri.
+        for (i in total - 1 downTo 0) if (i != current) try { remove(i) } catch (e: KodiError) { }
     }
 
     // Telecomando: il video in corso in una volta sola (il telecomando lo rilegge ogni secondo) e i comandi.
