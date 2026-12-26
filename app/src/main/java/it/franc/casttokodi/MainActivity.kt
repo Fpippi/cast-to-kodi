@@ -1403,7 +1403,10 @@ class MainActivity : Activity() {
         url: String, referer: String, userAgent: String, title: String, viaPhone: Boolean = false,
         subtitles: List<SiteSubtitle> = emptyList(), onSubtitles: (List<SubtitleTrack>) -> Unit = {},
     ): JSONObject {
-        val file = streams.kodiFile(url, streamHeaders(url, referer, userAgent), viaPhone, subtitles, onSubtitles = onSubtitles, onUnreadable = { reason ->
+        val file = streams.kodiFile(url, streamHeaders(url, referer, userAgent), viaPhone, subtitles, onSubtitles = onSubtitles, onSegments = { note ->
+            // Video con l'audio a parte: com'è fatto il primo pezzo, una volta per sito finché l'app è aperta
+            if (segmentsLogged.add(Uri.parse(url).host.orEmpty())) ErrorLog.record(tr("Pezzi del video", "Video segments"), note())
+        }, onUnreadable = { reason ->
             val host = Uri.parse(url).host.orEmpty()
             runOnUiThread {
                 if (!isFinishing && !isDestroyed) notice(
@@ -1443,6 +1446,7 @@ class MainActivity : Activity() {
     // dopo il browser, il telefono e Kodi ricevono 403. Le playlist .m3u8 le scarica l'app al posto del WebView, con i
     // suoi header e cookie, e se ne tiene una copia per l'invio a Kodi. null (il WebView fa da sé) se qualcosa va storto
     // o se il sito risponde con un errore.
+    private val segmentsLogged: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
     private val refusalLogged: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
 
     private fun capturePlaylist(request: WebResourceRequest): WebResourceResponse? = try {

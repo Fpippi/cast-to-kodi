@@ -46,7 +46,7 @@ class Streams(private val relay: Relay, private val localIp: () -> String?) {
     fun kodiFile(
         url: String, headers: List<Pair<String, String>>, viaPhone: Boolean,
         subtitles: List<SiteSubtitle> = emptyList(), onUnreadable: (String) -> Unit = {},
-        onSubtitles: (List<SubtitleTrack>) -> Unit = {},
+        onSegments: (() -> String) -> Unit = {}, onSubtitles: (List<SubtitleTrack>) -> Unit = {},
     ): String {
         val suffix = headers.joinToString("&") { (name, value) -> "$name=${enc(value)}" }
         if (url.substringBefore('?').lowercase().endsWith(".mp4")) return "$url|$suffix"
@@ -61,7 +61,11 @@ class Streams(private val relay: Relay, private val localIp: () -> String?) {
         val quality = text?.let { bestVariant(it, master.second) } ?: url
         if (!viaPhone) return "$quality|$suffix"
         // Audio a parte: master piccola dal telefono, con la qualità migliore e una traccia audio
-        text?.let { audioVariant(it, master.second) }?.let { variant -> withAudio(variant, headers)?.let { return "$it|$suffix" } }
+        text?.let { audioVariant(it, master.second) }?.let { variant ->
+            val parts = listOf("Video" to variant.video, "Audio" to variant.audio) // non tradurre
+            onSegments { parts.joinToString("\n\n") { (label, playlist) -> segmentReport(label, playlist, headers) } }
+            withAudio(variant, headers)?.let { return "$it|$suffix" }
+        }
         val stream = relayed(quality, headers)?.let { (playlist, seconds) ->
             val tracks = pickSubtitles(
                 (text?.let { masterSubtitles(it, master.second) }.orEmpty().mapNotNull { renditionTrack(it, headers) }) +
@@ -157,6 +161,33 @@ class Streams(private val relay: Relay, private val localIp: () -> String?) {
             data = cipher.doFinal(data)
         }
         return segment.init?.let { fetch(it, headers, limit) + data } ?: data
+    }
+
+    // Il primo pezzo di una playlist descritto con segmentNote, o l'errore che il telefono riceve chiedendolo
+    private fun segmentReport(label: String, playlist: String, headers: List<Pair<String, String>>): String = try {
+        val (body, finalUrl) = download(playlist, headers)
+        val media = String(body)
+        val method = Regex("#EXT-X-KEY:.*METHOD=([A-Z0-9-]+)").find(media)?.groupValues?.get(1)?.takeIf { it != "NONE" }
+        val segment = segmentAt(media, finalUrl, 0.0)
+        val first = segment?.url ?: media.lines().map { it.trim() }.firstOrNull { it.isNotEmpty() && !it.startsWith("#") }?.let { java.net.URI(finalUrl).resolve(it).toString() }
+            ?: throw IOException(tr("nessun pezzo nella playlist", "no segments in the playlist"))
+        val conn = URL(first).openConnection() as HttpURLConnection
+        conn.connectTimeout = 5000
+        conn.readTimeout = 5000
+        headers.forEach { (name, value) -> conn.setRequestProperty(name, value) }
+        val code = conn.responseCode
+        if (code !in 200..299) throw IOException("HTTP $code")
+        val data = conn.inputStream.use { it.readNBytes(4_000_000) }
+        val decrypted = if (segment?.key != null && segment.iv != null) try {
+            val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
+            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(fetch(segment.key, headers, 64), "AES"), IvParameterSpec(segment.iv))
+            cipher.doFinal(data)
+        } catch (e: Exception) {
+            null
+        } else null
+        segmentNote(label, URL(first).host, method, conn.contentType, data, decrypted)
+    } catch (e: Exception) {
+        "$label: ${e.message ?: e.javaClass.simpleName}"
     }
 
     // Come download ma senza copie e con un limite: un pezzo troppo grosso non vale l'attesa

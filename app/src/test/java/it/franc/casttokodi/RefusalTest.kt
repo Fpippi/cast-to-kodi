@@ -87,4 +87,16 @@ class BrowserFetchHeadersTest {
     fun senzaPaginaNiente() {
         assertEquals(emptyList<Pair<String, String>>(), browserFetchHeaders("https://cdn.x.you/a.mp4", null, emptyList(), "it-IT"))
     }
+
+    @Test
+    fun pezzoTravestitoSiVedeNelDiario() {
+        val ts = ByteArray(188 * 3) { if (it % 188 == 0) 0x47 else 0 }
+        val disguised = byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte()) + ts
+        val note = segmentNote("Audio", "cdn.example", null, "image/png", disguised, null)
+        assertTrue(note, "Audio · cdn.example" in note && "image/png · 568 byte" in note)
+        assertTrue(note, "89 50 4e 47 47" in note && "dal byte 4" in note)
+        assertTrue(segmentNote("Video", "cdn.example", null, null, ts, null).contains("dal byte 0"))
+        val note2 = segmentNote("Video", "cdn.example", "AES-128", null, ByteArray(600) { 1 }, ts)
+        assertTrue(note2, "nessun pacchetto TS" in note2 && "Decifrato: 47 00" in note2 && "AES-128" in note2)
+    }
 }
