@@ -60,3 +60,43 @@ class RefusalTest {
         assertEquals(listOf("token", "expired"), refusalWords("Token expired"))
     }
 }
+
+class BrowserFetchHeadersTest {
+    @Test
+    fun daUnAltroSito() {
+        val headers = browserFetchHeaders("https://cdn.example.you:8443/x/master.m3u8", "https://v.player.co", listOf("Referer", "Origin"), "it-IT")
+        assertEquals(
+            listOf("Sec-Fetch-Site" to "cross-site", "Sec-Fetch-Mode" to "cors", "Sec-Fetch-Dest" to "empty", "Accept-Language" to "it-IT,it;q=0.9"),
+            headers,
+        )
+    }
+
+    @Test
+    fun stessoSitoEStessaOrigine() {
+        assertEquals("same-site", browserFetchHeaders("https://cdn.player.co/a.m3u8", "https://v.player.co", emptyList(), "en")[0].second)
+        assertEquals("same-origin", browserFetchHeaders("https://v.player.co/a.m3u8", "https://v.player.co", emptyList(), "en")[0].second)
+    }
+
+    @Test
+    fun nonRipeteQuelleCheCiSono() {
+        val headers = browserFetchHeaders("https://cdn.x.you/a.m3u8", "https://v.player.co", listOf("sec-fetch-mode", "ACCEPT-LANGUAGE"), "it-IT")
+        assertEquals(listOf("Sec-Fetch-Site", "Sec-Fetch-Dest"), headers.map { it.first })
+    }
+
+    @Test
+    fun senzaPaginaNiente() {
+        assertEquals(emptyList<Pair<String, String>>(), browserFetchHeaders("https://cdn.x.you/a.mp4", null, emptyList(), "it-IT"))
+    }
+
+    @Test
+    fun pezzoTravestitoSiVedeNelDiario() {
+        val ts = ByteArray(188 * 3) { if (it % 188 == 0) 0x47 else 0 }
+        val disguised = byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte()) + ts
+        val note = segmentNote("Audio", "cdn.example", null, "image/png", disguised, null)
+        assertTrue(note, "Audio · cdn.example" in note && "image/png · 568 byte" in note)
+        assertTrue(note, "89 50 4e 47 47" in note && "dal byte 4" in note)
+        assertTrue(segmentNote("Video", "cdn.example", null, null, ts, null).contains("dal byte 0"))
+        val note2 = segmentNote("Video", "cdn.example", "AES-128", null, ByteArray(600) { 1 }, ts)
+        assertTrue(note2, "nessun pacchetto TS" in note2 && "Decifrato: 47 00" in note2 && "AES-128" in note2)
+    }
+}

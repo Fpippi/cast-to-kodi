@@ -66,3 +66,56 @@ fun refusalDetail(
         refusalWords(String(body.take(20_000).toByteArray(), Charsets.UTF_8)).takeIf { it.isNotEmpty() }
             ?.let { tr(", parole: ", ", words: ") + it.joinToString(", ") }.orEmpty(),
 ).joinToString("\n")
+
+// Le intestazioni Sec-Fetch-* e Accept-Language che il browser aggiunge da solo a una richiesta fatta da una pagina
+// (XHR/fetch di un player HLS) e che il WebView non passa all'app in shouldInterceptRequest. Il CDN del player vidxgo
+// (2026-12-26, diario della 2.7.1: nginx "access denied" con Referer, Origin e User-Agent giusti) probabilmente le
+// controlla. Si aggiungono solo quelle che mancano in present (nomi, maiuscole indifferenti), e solo per una richiesta
+// partita da una pagina (pageOrigin non null). language: es. "it-IT".
+fun browserFetchHeaders(url: String, pageOrigin: String?, present: Collection<String>, language: String): List<Pair<String, String>> {
+    if (pageOrigin == null) return emptyList()
+    val have = present.map { it.lowercase() }.toSet()
+    val target = originOf(url)
+    val site = when {
+        target == pageOrigin -> "same-origin"
+        domainOf(hostOf(target)) == domainOf(hostOf(pageOrigin)) -> "same-site"
+        else -> "cross-site"
+    }
+    val short = language.substringBefore('-')
+    val lang = if (short.isNotEmpty() && short != language) "$language,$short;q=0.9" else language
+    return listOf(
+        "Sec-Fetch-Site" to site,
+        "Sec-Fetch-Mode" to "cors",
+        "Sec-Fetch-Dest" to "empty",
+        "Accept-Language" to lang,
+    ).filter { (name, value) -> name.lowercase() !in have && value.isNotEmpty() }
+}
+
+private fun hostOf(origin: String?): String? = origin?.substringAfter("://")?.substringBefore(':')
+
+// Primo pezzo di una playlist, letto dal telefono, per il diario: con la 2.7.3 ffmpeg di Kodi apriva i pezzi audio
+// del player vidxgo senza errori HTTP ma non ne riconosceva il formato ("Error when loading first segment"). Qui si
+// scrivono solo dimensione, tipo, primi byte e dove cominciano i pacchetti TS (0x47 ogni 188 byte): niente indirizzi
+// completi né token, il diario può finire in una issue pubblica.
+fun segmentNote(label: String, host: String, method: String?, contentType: String?, data: ByteArray, decrypted: ByteArray?): String {
+    fun head(bytes: ByteArray) = bytes.take(16).joinToString(" ") { "%02x".format(it) }
+    fun ts(bytes: ByteArray): String {
+        if (bytes.size < 377) return tr("troppo corto per cercare pacchetti TS", "too short to look for TS packets")
+        val start = tsStart(bytes)
+        val aligned = bytes[start] == 0x47.toByte() && bytes[start + 188] == 0x47.toByte()
+        return when {
+            !aligned -> tr("nessun pacchetto TS", "no TS packets")
+            start == 0 -> tr("pacchetti TS dal byte 0", "TS packets from byte 0")
+            else -> tr("pacchetti TS dal byte $start (prima c'è altro)", "TS packets from byte $start (something before)")
+        }
+    }
+    val lines = mutableListOf(
+        "$label · $host",
+        tr("Cifratura: ${method ?: "nessuna"}", "Encryption: ${method ?: "none"}"),
+        tr("Tipo: ${contentType ?: "?"} · ${data.size} byte", "Type: ${contentType ?: "?"} · ${data.size} bytes"),
+        tr("Inizio: ${head(data)}", "Start: ${head(data)}"),
+        ts(data),
+    )
+    decrypted?.let { lines += tr("Decifrato: ${head(it)} · ${ts(it)}", "Decrypted: ${head(it)} · ${ts(it)}") }
+    return lines.joinToString("\n")
+}

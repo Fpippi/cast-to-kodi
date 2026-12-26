@@ -7,6 +7,26 @@ elenco diventa la descrizione della release. Prima della PR `develop` → `main`
 - **Y** (1.0.0 → 1.1.0) per le funzioni nuove;
 - **Z** (1.0.0 → 1.0.1) per le correzioni.
 
+## 2.7.4
+
+- **Video con l'audio a parte, più indizi**: quando manda a Kodi uno di questi video, l'app scrive nel diario degli
+  errori com'è fatto il primo pezzo del video e dell'audio (tipo, dimensione, primi byte), senza indirizzi completi.
+  Serve a capire perché Kodi non riconosce i pezzi audio di alcuni siti.
+- Video e audio passati dal telefono non possono più finire sullo stesso file.
+
+## 2.7.3
+
+- **Video con l'audio in una traccia a parte**: prima Kodi riceveva la playlist con tutte le qualità e tutte le
+  lingue, e sulla Fire TV si fermava con *Playback failed* prima di partire. Ora il telefono gli passa solo la
+  qualità migliore con la traccia audio predefinita, come già faceva per gli altri video. I sottotitoli di questi
+  video per ora non passano dal telefono.
+
+## 2.7.2
+
+- **Video che il sito dà solo al browser, secondo tentativo**: l'app e Kodi chiedono la playlist con le stesse
+  intestazioni che aggiunge il browser (provenienza della richiesta e lingua). Alcuni player le controllano e senza
+  rifiutavano il video.
+
 ## 2.7.1
 
 - **Video rifiutati, più indizi**: quando un sito rifiuta all'app la playlist che dà al browser, il diario degli errori

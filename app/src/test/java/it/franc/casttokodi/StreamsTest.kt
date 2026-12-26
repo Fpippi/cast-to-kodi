@@ -80,6 +80,35 @@ class StreamsTest {
         }
     }
 
+    // Audio a parte (vidxgo, 2.7.2): Kodi riceveva la master intera e la Fire TV superava i 30 s del demuxer.
+    // Ora il telefono serve una master piccola: la qualità migliore e la traccia audio predefinita, chiavi comprese
+    @Test
+    fun audioAParteMasterRidottaDalTelefono() = withRelay { streams ->
+        FakeSite().use { site ->
+            var report = ""
+            val file = streams.kodiFile("${site.base}/master-audio.m3u8", headers, viaPhone = true, onSegments = { report = it() })
+            // Nel diario com'è fatto il primo pezzo di video e audio, senza indirizzi completi
+            assertTrue(report, "Video · 127.0.0.1" in report && "Audio · 127.0.0.1" in report && "AES-128" in report)
+            assertTrue(report, "token" !in report)
+            assertTrue(file, file.startsWith("http://127.0.0.1:"))
+            val master = FakeKodi.fetch(file.substringBefore('|'))
+            assertEquals(1, master.lines().count { it.startsWith("#EXT-X-STREAM-INF:") })
+            assertEquals(1, master.lines().count { it.startsWith("#EXT-X-MEDIA:") })
+            assertTrue(master, "BANDWIDTH=4500000" in master && "SUBTITLES" !in master && "English" !in master)
+            val audio = Regex("URI=\"([^\"]+)\"").find(master)!!.groupValues[1]
+            assertTrue(audio, audio.startsWith("http://127.0.0.1:"))
+            assertTrue(FakeKodi.fetch(audio).contains("${site.base}/audio/ita/0000.ts"))
+            val video = master.lines().last { it.isNotBlank() }
+            assertTrue(video, video.startsWith("http://127.0.0.1:") && video != audio)
+            val playlist = FakeKodi.fetch(video)
+            assertTrue(playlist, "${site.base}/1080p/0000.ts" in playlist)
+            val key = Regex("URI=\"([^\"]+)\"").find(playlist)!!.groupValues[1]
+            assertArrayEquals(FakeSite.KEY, URL(key).readBytes())
+            assertEquals(0, site.hits("/audio/eng.m3u8"))
+            assertEquals(0, site.hits("/480p.m3u8"))
+        }
+    }
+
     // In coda niente sottotitoli dal telefono: il link resta quello diretto
     @Test
     fun inCodaSenzaSottotitoli() = withRelay { streams ->

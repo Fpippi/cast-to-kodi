@@ -160,6 +160,39 @@ fun bestVariant(master: String, masterUrl: String): String? {
     return variants(master, masterUrl).maxByOrNull { it.first }?.second
 }
 
+// Master con l'audio in una traccia a parte (bestVariant dà null): Kodi/ffmpeg aprirebbe tutte le qualità e tutte
+// le tracce e sulla Fire TV supera il limite dei 30 s del demuxer (StreamingCommunity col player vidxgo, 2.7.2).
+// Qui si tiene la qualità migliore con una sola traccia audio del suo gruppo (DEFAULT=YES, se no la prima), così il
+// telefono passa a Kodi una master piccola. null se non c'è audio a parte o la master non si capisce.
+class AudioVariant(val video: String, val audio: String, val bandwidth: Long, private val head: List<String>, private val media: String, private val streamInf: String) {
+    // La master ridotta con gli indirizzi dati (quelli del telefono)
+    fun master(videoUrl: String, audioUrl: String): String =
+        (head + Regex("URI=\"[^\"]*\"").replace(media) { "URI=\"$audioUrl\"" } + streamInf + videoUrl).joinToString("\n") + "\n"
+}
+
+fun audioVariant(master: String, masterUrl: String): AudioVariant? {
+    val lines = master.lines().map { it.trim() }
+    if (lines.firstOrNull() != "#EXTM3U") return null
+    val attr = { line: String, name: String -> Regex("(?<![-A-Z])$name=\"([^\"]*)\"").find(line)?.groupValues?.get(1) }
+    val audios = lines.filter { it.startsWith("#EXT-X-MEDIA:") && "TYPE=AUDIO" in it && attr(it, "URI") != null }
+    if (audios.isEmpty()) return null
+    val best = lines.mapIndexedNotNull { i, line ->
+        if (!line.startsWith("#EXT-X-STREAM-INF:")) return@mapIndexedNotNull null
+        val uri = lines.drop(i + 1).firstOrNull { it.isNotEmpty() && !it.startsWith("#") } ?: return@mapIndexedNotNull null
+        val group = attr(line, "AUDIO") ?: return@mapIndexedNotNull null
+        val bandwidth = Regex("(?<![-A-Z])BANDWIDTH=(\\d+)").find(line)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+        Triple(bandwidth, line, uri) to group
+    }.maxByOrNull { it.first.first } ?: return null
+    val (stream, group) = best
+    val inGroup = audios.filter { attr(it, "GROUP-ID") == group }
+    val audio = inGroup.firstOrNull { "DEFAULT=YES" in it } ?: inGroup.firstOrNull() ?: return null
+    // I sottotitoli della master li porta il telefono a parte: qui resterebbero tracce che Kodi apre all'avvio
+    val streamInf = stream.second.replace(Regex(",?(?<![-A-Z])SUBTITLES=\"[^\"]*\""), "").replace("STREAM-INF:,", "STREAM-INF:")
+    val head = listOf("#EXTM3U") + lines.filter { it.startsWith("#EXT-X-VERSION:") || it == "#EXT-X-INDEPENDENT-SEGMENTS" }
+    val base = URI(masterUrl)
+    return AudioVariant(base.resolve(stream.third).toString(), base.resolve(attr(audio, "URI")!!).toString(), stream.first, head, audio, streamInf)
+}
+
 // La qualità più leggera, per l'anteprima nell'elenco dei video: basta un'immagine piccola
 fun lowestVariant(master: String, masterUrl: String): String? = variants(master, masterUrl).minByOrNull { it.first }?.second
 

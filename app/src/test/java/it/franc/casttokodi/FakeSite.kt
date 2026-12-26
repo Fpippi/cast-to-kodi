@@ -51,6 +51,19 @@ class FakeSite(private val oneShot: Boolean = false, private val broken: Boolean
 1080p.m3u8?token=x
 """
 
+        // Come vidxgo: audio in tracce a parte (italiano predefinito, inglese), due qualità e i sottotitoli
+        val MASTER_AUDIO = """#EXTM3U
+#EXT-X-VERSION:4
+#EXT-X-INDEPENDENT-SEGMENTS
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="English",LANGUAGE="eng",URI="audio/eng.m3u8"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="Italiano",LANGUAGE="ita",DEFAULT=YES,AUTOSELECT=YES,URI="audio/ita.m3u8"
+#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="s",NAME="Italiano",LANGUAGE="ita",URI="subs/ita.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=1200000,RESOLUTION=854x480,AUDIO="audio",SUBTITLES="s"
+480p.m3u8?token=x
+#EXT-X-STREAM-INF:BANDWIDTH=4500000,RESOLUTION=1920x1080,AUDIO="audio",SUBTITLES="s"
+1080p.m3u8?token=x
+"""
+
         fun subs(vararg parts: String) = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n" + parts.joinToString("") { "#EXTINF:4.000,\n$it\n" } + "#EXT-X-ENDLIST\n"
 
         fun media(quality: String) = """#EXTM3U
@@ -73,6 +86,10 @@ $quality/0001.ts
             "/subs/eng/0.vtt" to "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n[SIGN]\n".toByteArray(),
             // Un .srt caricato dalla pagina, a parte
             "/page/episodio_ita.srt" to "1\r\n00:00:01,000 --> 00:00:02,500\r\nDal sito\r\n".toByteArray(),
+            "/master-audio.m3u8" to MASTER_AUDIO.toByteArray(),
+            "/audio/ita.m3u8" to media("ita").toByteArray(),
+            "/audio/eng.m3u8" to media("eng").toByteArray(),
+            "/audio/ita/0000.ts" to "audio 0".toByteArray(),
             "/480p.m3u8" to media("480p").toByteArray(),
             "/1080p.m3u8" to media("1080p").toByteArray(),
             "/storage/enc.key" to KEY,
