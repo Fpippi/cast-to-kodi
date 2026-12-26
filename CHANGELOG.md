@@ -7,6 +7,12 @@ elenco diventa la descrizione della release. Prima della PR `develop` → `main`
 - **Y** (1.0.0 → 1.1.0) per le funzioni nuove;
 - **Z** (1.0.0 → 1.0.1) per le correzioni.
 
+## 2.7.2
+
+- **Video che il sito dà solo al browser, secondo tentativo**: l'app e Kodi chiedono la playlist con le stesse
+  intestazioni che aggiunge il browser (provenienza della richiesta e lingua). Alcuni player le controllano e senza
+  rifiutavano il video.
+
 ## 2.7.1
 
 - **Video rifiutati, più indizi**: quando un sito rifiuta all'app la playlist che dà al browser, il diario degli errori

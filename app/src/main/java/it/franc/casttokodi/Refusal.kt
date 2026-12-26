@@ -66,3 +66,29 @@ fun refusalDetail(
         refusalWords(String(body.take(20_000).toByteArray(), Charsets.UTF_8)).takeIf { it.isNotEmpty() }
             ?.let { tr(", parole: ", ", words: ") + it.joinToString(", ") }.orEmpty(),
 ).joinToString("\n")
+
+// Le intestazioni Sec-Fetch-* e Accept-Language che il browser aggiunge da solo a una richiesta fatta da una pagina
+// (XHR/fetch di un player HLS) e che il WebView non passa all'app in shouldInterceptRequest. Il CDN del player vidxgo
+// (2026-12-26, diario della 2.7.1: nginx "access denied" con Referer, Origin e User-Agent giusti) probabilmente le
+// controlla. Si aggiungono solo quelle che mancano in present (nomi, maiuscole indifferenti), e solo per una richiesta
+// partita da una pagina (pageOrigin non null). language: es. "it-IT".
+fun browserFetchHeaders(url: String, pageOrigin: String?, present: Collection<String>, language: String): List<Pair<String, String>> {
+    if (pageOrigin == null) return emptyList()
+    val have = present.map { it.lowercase() }.toSet()
+    val target = originOf(url)
+    val site = when {
+        target == pageOrigin -> "same-origin"
+        domainOf(hostOf(target)) == domainOf(hostOf(pageOrigin)) -> "same-site"
+        else -> "cross-site"
+    }
+    val short = language.substringBefore('-')
+    val lang = if (short.isNotEmpty() && short != language) "$language,$short;q=0.9" else language
+    return listOf(
+        "Sec-Fetch-Site" to site,
+        "Sec-Fetch-Mode" to "cors",
+        "Sec-Fetch-Dest" to "empty",
+        "Accept-Language" to lang,
+    ).filter { (name, value) -> name.lowercase() !in have && value.isNotEmpty() }
+}
+
+private fun hostOf(origin: String?): String? = origin?.substringAfter("://")?.substringBefore(':')
