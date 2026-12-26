@@ -75,6 +75,20 @@ class SiteCheckTest {
     }
 
     @Test
+    fun elementiDelSitoEPaginaRiletta() {
+        val more = probe.replace("\"length\":5120}", "\"length\":5120,\"custom\":[\"anime-player(anime episodes)\"]," +
+            "\"fetched\":{\"status\":200,\"length\":9000,\"custom\":[\"anime-player(anime episodes embed_url)\"],\"episodes\":1}}")
+        val read = parseProbe(more)!!
+        assertEquals(listOf("anime-player(anime episodes)"), read.custom)
+        assertEquals(FetchedPage(200, 9000, listOf("anime-player(anime episodes embed_url)"), 1), read.fetched)
+        val summary = probeSummary(read)
+        assertTrue(summary, summary.contains("Elementi del sito: anime-player(anime episodes)"))
+        assertTrue(summary, summary.contains("Pagina riletta: HTTP 200, 9000 caratteri, 1 con episodes, elementi del sito: anime-player(anime episodes embed_url)"))
+        // Il risultato delle versioni di prima, senza i campi nuovi, si legge ancora
+        assertNull(parseProbe(probe)!!.fetched)
+    }
+
+    @Test
     fun avvisoInInglese() {
         Lang.english = true
         assertEquals("site.example has changed", siteChangedTitle("site.example"))

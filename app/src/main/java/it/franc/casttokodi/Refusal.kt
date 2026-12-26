@@ -92,3 +92,30 @@ fun browserFetchHeaders(url: String, pageOrigin: String?, present: Collection<St
 }
 
 private fun hostOf(origin: String?): String? = origin?.substringAfter("://")?.substringBefore(':')
+
+// Primo pezzo di una playlist, letto dal telefono, per il diario: con la 2.7.3 ffmpeg di Kodi apriva i pezzi audio
+// del player vidxgo senza errori HTTP ma non ne riconosceva il formato ("Error when loading first segment"). Qui si
+// scrivono solo dimensione, tipo, primi byte e dove cominciano i pacchetti TS (0x47 ogni 188 byte): niente indirizzi
+// completi né token, il diario può finire in una issue pubblica.
+fun segmentNote(label: String, host: String, method: String?, contentType: String?, data: ByteArray, decrypted: ByteArray?): String {
+    fun head(bytes: ByteArray) = bytes.take(16).joinToString(" ") { "%02x".format(it) }
+    fun ts(bytes: ByteArray): String {
+        if (bytes.size < 377) return tr("troppo corto per cercare pacchetti TS", "too short to look for TS packets")
+        val start = tsStart(bytes)
+        val aligned = bytes[start] == 0x47.toByte() && bytes[start + 188] == 0x47.toByte()
+        return when {
+            !aligned -> tr("nessun pacchetto TS", "no TS packets")
+            start == 0 -> tr("pacchetti TS dal byte 0", "TS packets from byte 0")
+            else -> tr("pacchetti TS dal byte $start (prima c'è altro)", "TS packets from byte $start (something before)")
+        }
+    }
+    val lines = mutableListOf(
+        "$label · $host",
+        tr("Cifratura: ${method ?: "nessuna"}", "Encryption: ${method ?: "none"}"),
+        tr("Tipo: ${contentType ?: "?"} · ${data.size} byte", "Type: ${contentType ?: "?"} · ${data.size} bytes"),
+        tr("Inizio: ${head(data)}", "Start: ${head(data)}"),
+        ts(data),
+    )
+    decrypted?.let { lines += tr("Decifrato: ${head(it)} · ${ts(it)}", "Decrypted: ${head(it)} · ${ts(it)}") }
+    return lines.joinToString("\n")
+}

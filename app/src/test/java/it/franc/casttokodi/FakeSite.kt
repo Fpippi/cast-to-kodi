@@ -89,6 +89,7 @@ $quality/0001.ts
             "/master-audio.m3u8" to MASTER_AUDIO.toByteArray(),
             "/audio/ita.m3u8" to media("ita").toByteArray(),
             "/audio/eng.m3u8" to media("eng").toByteArray(),
+            "/audio/ita/0000.ts" to "audio 0".toByteArray(),
             "/480p.m3u8" to media("480p").toByteArray(),
             "/1080p.m3u8" to media("1080p").toByteArray(),
             "/storage/enc.key" to KEY,
