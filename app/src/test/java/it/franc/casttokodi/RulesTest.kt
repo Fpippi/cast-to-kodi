@@ -211,6 +211,10 @@ class RulesTest {
         assertFalse(isNewerVersion("v1.0.0", "1.0.0"))
         assertFalse(isNewerVersion("v1.0.0", "1.1.0"))
         assertFalse(isNewerVersion("build-18", "1.0.0"))
+        // Versione di prova: conta come la sua X.Y.Z
+        assertEquals(listOf(2, 7, 6), versionParts("2.7.6-prova.3"))
+        assertFalse(isNewerVersion("v2.7.6", "2.7.6-prova.3"))
+        assertTrue(isNewerVersion("v2.7.7", "2.7.6-prova.3"))
         assertTrue(isNewerVersion("v1.0.0", "0.1"))
     }
 

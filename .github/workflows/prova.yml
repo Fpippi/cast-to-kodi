@@ -1,0 +1,75 @@
+# Versione di prova: compila develop (o il branch scelto) e la pubblica come pre-release "Versione di prova", tag
+# fisso "prova", che a ogni lancio sostituisce la precedente. Si lancia a mano: Actions → Versione di prova → Run workflow.
+# Dal telefono: https://github.com/Fpippi/cast-to-kodi/releases/download/prova/CastToKodi.apk
+# - Stessa chiave di firma delle release, quindi si installa sopra la versione che c'è.
+# - Le pre-release non sono "latest": l'avviso di aggiornamento dell'app, Obtainium (con le impostazioni di default)
+#   e il link releases/latest restano sulla release vera, quindi chi usa l'app non vede niente.
+# - versionCode = numero della prossima build di apk.yml: più alto della release installata, e la release vera che
+#   arriva dopo ha lo stesso numero o uno più alto, quindi si installa sopra la prova senza disinstallare.
+# - versionName = X.Y.Z di CHANGELOG.md + "-prova.N": per l'app conta come X.Y.Z (versionParts in Rules.kt).
+name: Versione di prova
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: prova
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Numeri della versione
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          last=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/apk.yml/runs?per_page=1" --jq '.workflow_runs[0].run_number // 0')
+          echo "VERSION_CODE=$((last + 1))" >> "$GITHUB_ENV"
+          echo "VERSION_SUFFIX=-prova.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+          version=$(grep -m1 -oE '^## [0-9]+\.[0-9]+\.[0-9]+' CHANGELOG.md | cut -c4-)
+          echo "VERSION=${version}-prova.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+
+      # Stessa chiave delle release (vedi apk.yml): senza, l'APK non si installerebbe sopra
+      - name: Chiave di firma
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::Secret KEYSTORE_BASE64 mancante: la prova non si installerebbe sopra l'app"; exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/casttokodi.keystore"
+          echo "KEYSTORE_FILE=$RUNNER_TEMP/casttokodi.keystore" >> "$GITHUB_ENV"
+
+      - run: ./gradlew assembleDebug --stacktrace
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+
+      - run: cp app/build/outputs/apk/debug/app-debug.apk CastToKodi.apk
+
+      - name: Pubblica la versione di prova
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete prova --cleanup-tag --yes || true
+          printf 'Versione di prova %s, da %s @ %s (build %s). Non è una release: serve a provare le novità prima di farle uscire.\n\nApri CastToKodi.apk dal telefono per installarla sopra l'"'"'app.\n' \
+            "$VERSION" "$GITHUB_REF_NAME" "${GITHUB_SHA::7}" "$VERSION_CODE" > "$RUNNER_TEMP/note.md"
+          gh release create prova CastToKodi.apk \
+            --target "$GITHUB_SHA" \
+            --title "Versione di prova ${VERSION}" \
+            --notes-file "$RUNNER_TEMP/note.md" \
+            --prerelease \
+            --latest=false
