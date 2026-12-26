@@ -86,7 +86,7 @@ Da fare **una volta sola**, con il telecomando della Fire TV. I passaggi dettagl
 <p align="center"><img src="img/configura.gif" width="640" alt="Animazione: la finestra Dov'è Kodi? trova Kodi, si tocca e si salva; in fondo compare la barra di Kodi"></p>
 
 1. **Apri Kodi sulla TV** (deve essere acceso per farsi trovare).
-2. **Apri Couch Cast** sul telefono. Al primo avvio compare la finestra **Dov'è Kodi?**.
+2. **Apri Couch Cast** sul telefono. Al primo avvio scegli su cosa gira Kodi (**Fire TV**, **Android TV o Google TV**, **Altro dispositivo**), poi compare la finestra **Dov'è Kodi?**.
 3. Scheda **Automatico**: l'app scrive *"Cerco Kodi sul Wi-Fi…"* e dopo qualche secondo mostra quello che ha trovato.
    Tocca il tuo Kodi e premi **Salva**.
 4. Se non trova niente, usa la scheda **Manuale** e scrivi `IP:porta`, per esempio `192.168.1.50:8080`.

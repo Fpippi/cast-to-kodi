@@ -20,9 +20,11 @@ class SavedKodi(
     val manual: Boolean = false,
     // Ultimo IP a cui ha risposto l'ADB della sua Fire TV, come prefs["adbHost"]
     val adbHost: String? = null,
+    // Su cosa gira (DeviceKind.id), come prefs["device"]; null = scelto prima che si potesse scegliere, cioè Fire TV
+    val device: String? = null,
 ) {
-    fun copy(label: String = this.label, host: String = this.host, name: String = this.name, manual: Boolean = this.manual, adbHost: String? = this.adbHost) =
-        SavedKodi(id, label, host, name, manual, adbHost)
+    fun copy(label: String = this.label, host: String = this.host, name: String = this.name, manual: Boolean = this.manual, adbHost: String? = this.adbHost, device: String? = this.device) =
+        SavedKodi(id, label, host, name, manual, adbHost, device)
 }
 
 // Il nome da mostrare: quello scelto, se no quello con cui si annuncia, se no l'indirizzo
@@ -41,6 +43,7 @@ fun kodisFromJson(text: String?): List<SavedKodi> {
             name = o.optString("name"),
             manual = o.optBoolean("manual"),
             adbHost = if (o.isNull("adbHost")) null else o.optString("adbHost").ifBlank { null },
+            device = if (o.isNull("device")) null else o.optString("device").ifBlank { null },
         )
     }
 }
@@ -48,7 +51,7 @@ fun kodisFromJson(text: String?): List<SavedKodi> {
 fun kodisToJson(list: List<SavedKodi>): String = JSONArray().apply {
     list.forEach { k ->
         put(JSONObject().put("id", k.id).put("label", k.label).put("host", k.host).put("name", k.name).put("manual", k.manual)
-            .apply { k.adbHost?.let { put("adbHost", it) } })
+            .apply { k.adbHost?.let { put("adbHost", it) }; k.device?.let { put("device", it) } })
     }
 }.toString()
 
@@ -58,9 +61,9 @@ fun kodisToJson(list: List<SavedKodi>): String = JSONArray().apply {
 fun syncActive(list: List<SavedKodi>, activeId: String?, active: SavedKodi?, newId: String): Pair<List<SavedKodi>, String?> {
     if (active == null || active.host.isBlank()) return list to activeId?.takeIf { id -> list.any { it.id == id } }
     val index = list.indexOfFirst { it.id == activeId }.takeIf { it >= 0 } ?: list.indexOfFirst { it.host == active.host }
-    if (index < 0) return list + SavedKodi(newId, active.label, active.host, active.name, active.manual, active.adbHost) to newId
+    if (index < 0) return list + SavedKodi(newId, active.label, active.host, active.name, active.manual, active.adbHost, active.device) to newId
     val old = list[index]
-    val updated = old.copy(host = active.host, name = active.name, manual = active.manual, adbHost = active.adbHost ?: old.adbHost)
+    val updated = old.copy(host = active.host, name = active.name, manual = active.manual, adbHost = active.adbHost ?: old.adbHost, device = active.device ?: old.device)
     // Se l'attivo si è spostato sull'indirizzo di un altro Kodi salvato, quello è un doppione: resta uno solo
     val rest = list.filterIndexed { i, k -> i == index || k.host != active.host }
     return rest.map { if (it.id == old.id) updated else it } to old.id

@@ -45,6 +45,7 @@ val BACKED_UP: Map<String, BackupPart> = mapOf(
     "history" to BackupPart.SETTINGS,
     "queueTitles" to BackupPart.SETTINGS,
     "adbHost" to BackupPart.SETTINGS,
+    "device" to BackupPart.SETTINGS,
     "mediaControls" to BackupPart.SETTINGS,
     "timerAction" to BackupPart.SETTINGS,
     "language" to BackupPart.SETTINGS,

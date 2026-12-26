@@ -167,22 +167,26 @@ private const val REQUEST_RESTORE = 42
 // Nome della chiave ADB del telefono, salvato dalla Fire TV con la chiave
 private const val ADB_KEY_NAME = "Couch Cast"
 
-private val NO_ADB_HELP get() = tr(
-    """Controlla che:
+// Cosa controllare quando ⏻ non trova la TV: il primo punto cambia tra Fire TV e Android TV (Device.kt)
+private fun noAdbHelp(kind: DeviceKind): String {
+    val tv = deviceShort(kind)
+    return tr(
+        """Controlla che:
 
-1. sulla Fire TV sia attivo Impostazioni → La mia Fire TV → Opzioni sviluppatore → Debug ADB;
-2. telefono e Fire TV siano sullo stesso Wi-Fi;
-3. Kodi non serve: l'app cerca da sola la Fire TV in rete sulla porta 5555.
+1. ${adbSwitchHelp(kind)};
+2. telefono e $tv siano sullo stesso Wi-Fi;
+3. Kodi non serve: l'app cerca da sola la $tv in rete sulla porta 5555.
 
-Se la Fire TV è in sonno profondo il suo Wi-Fi è spento: accendila con Alexa o con il telecomando.""",
-    """Check that:
+Se la $tv è in sonno profondo il suo Wi-Fi è spento: accendila con il telecomando.""",
+        """Check that:
 
-1. on the Fire TV, Settings → My Fire TV → Developer options → ADB debugging is on;
-2. phone and Fire TV are on the same Wi-Fi;
-3. Kodi isn't needed: the app finds the Fire TV on the network by itself, on port 5555.
+1. ${adbSwitchHelp(kind)};
+2. phone and $tv are on the same Wi-Fi;
+3. Kodi isn't needed: the app finds the $tv on the network by itself, on port 5555.
 
-If the Fire TV is in deep sleep its Wi-Fi is off: wake it with Alexa or the remote."""
-)
+If the $tv is in deep sleep its Wi-Fi is off: wake it with the remote."""
+    )
+}
 
 // Le ultime righe utili del log di Kodi sulla Fire TV, lette via ADB: senza add-on da installare.
 // Con il debug di Kodi attivo il log è pieno di rumore: si tengono errori e righe su apertura e riproduzione.
@@ -403,7 +407,8 @@ class MainActivity : Activity() {
         NewEpisodeJob.schedule(this)
         autoBackup()
         showHome()
-        if (prefs.getString("host", "").isNullOrBlank()) askKodiAddress()
+        // Primo avvio: prima su cosa gira Kodi (Fire TV o altro), poi dov'è
+        if (prefs.getString("host", "").isNullOrBlank()) chooseDevice(first = true) { askKodiAddress(device = it) }
         openShared(intent)
         openRemote(intent)
         openFromWidget(intent)
@@ -512,7 +517,7 @@ class MainActivity : Activity() {
     // segue la serie più recente, quindi si ripubblicano quando cambiano le serie
     private fun publishShortcuts() {
         val manager = getSystemService(ShortcutManager::class.java) ?: return
-        val list = appShortcuts(!prefs.getString("host", "").isNullOrBlank(), if (historyOn()) loadShows() else emptyList())
+        val list = appShortcuts(!prefs.getString("host", "").isNullOrBlank(), if (historyOn()) loadShows() else emptyList(), canWake = usesAdb(device()))
         thread {
             val shortcuts = list.map { shortcut ->
                 val (action, iconId) = when (shortcut.kind) {
@@ -1657,6 +1662,9 @@ class MainActivity : Activity() {
     // porta sul suo ingresso, poi Kodi va in primo piano. Si avvisa quando Kodi risponde, così si può mandare il video.
     // La Fire TV si prova prima all'ultimo IP che ha funzionato (o a quello di Kodi), poi si cerca in tutta la rete.
     private fun wakeKodi() {
+        if (!usesAdb(device())) return notice(tr("Accendi a mano", "Turn it on by hand"),
+            tr("Su un ${deviceLabel(DeviceKind.OTHER).lowercase()} l'app non può accendere la TV: accendila e apri Kodi, poi manda il video. Se Kodi è su una Fire TV o un'Android TV, sceglilo in ⋮ → Impostazioni → Dispositivo.",
+                "On an ${deviceLabel(DeviceKind.OTHER).lowercase()} the app can't turn on the TV: turn it on and open Kodi, then send the video. If Kodi is on a Fire TV or an Android TV, choose it in ⋮ → Settings → Device."))
         val kodiHost = prefs.getString("host", "").orEmpty()
         val known = listOfNotNull(prefs.getString("adbHost", null), adbHost(kodiHost).ifBlank { null }).distinct()
         val local = localAddress()
@@ -1666,15 +1674,15 @@ class MainActivity : Activity() {
         thread {
             val reachable = findAdb(known, timeout = 1500)
             val found = reachable.ifEmpty {
-                runOnUiThread { toast(tr("Cerco la Fire TV in rete…", "Looking for the Fire TV on the network…")) }
+                runOnUiThread { toast(tr("Cerco la ${deviceShort(device())} in rete…", "Looking for the ${deviceShort(device())} on the network…")) }
                 local?.let { (address, prefix) -> findAdb(subnetHosts(address, prefix).filter { it !in others }) }.orEmpty()
             }
             runOnUiThread {
                 when {
-                    found.isEmpty() -> notice(tr("Fire TV non trovata", "Fire TV not found"), tr("Nessun dispositivo risponde sulla porta 5555.\n\n$NO_ADB_HELP", "No device answers on port 5555.\n\n$NO_ADB_HELP"))
+                    found.isEmpty() -> notice(tr("${deviceShort(device())} non trovata", "${deviceShort(device())} not found"), tr("Nessun dispositivo risponde sulla porta 5555.\n\n${noAdbHelp(device())}", "No device answers on port 5555.\n\n${noAdbHelp(device())}"))
                     found.size == 1 -> wakeAt(found[0])
                     else -> AlertDialog.Builder(this)
-                        .setTitle(tr("Quale Fire TV?", "Which Fire TV?"))
+                        .setTitle(tr("Quale ${deviceShort(device())}?", "Which ${deviceShort(device())}?"))
                         .setItems(found.toTypedArray()) { _, i -> wakeAt(found[i]) }
                         .show()
                 }
@@ -1696,20 +1704,20 @@ class MainActivity : Activity() {
                     runOnUiThread {
                         notice(
                             tr("Conferma sulla TV", "Confirm on the TV"),
-                            tr("La Fire TV chiede se consentire il debug da questo telefono: spunta \"Consenti sempre da questo computer\" e premi OK. Serve solo la prima volta.", "The Fire TV asks whether to allow debugging from this phone: tick \"Always allow from this computer\" and press OK. Only the first time.")
+                            tr("La TV chiede se consentire il debug da questo telefono: spunta \"Consenti sempre da questo computer\" e premi OK. Serve solo la prima volta.", "The TV asks whether to allow debugging from this phone: tick \"Always allow from this computer\" and press OK. Only the first time.")
                         )
                     }
                 })
                 null
             } catch (e: SocketTimeoutException) {
-                if (confirming) tr("La TV non ha confermato in tempo. Premi di nuovo il pulsante di accensione e accetta la richiesta sullo schermo.", "The TV didn't confirm in time. Press the power button again and accept the request on screen.") else tr("Non risponde a $ip.\n\n$NO_ADB_HELP", "No answer at $ip.\n\n$NO_ADB_HELP")
+                if (confirming) tr("La TV non ha confermato in tempo. Premi di nuovo il pulsante di accensione e accetta la richiesta sullo schermo.", "The TV didn't confirm in time. Press the power button again and accept the request on screen.") else tr("Non risponde a $ip.\n\n${noAdbHelp(device())}", "No answer at $ip.\n\n${noAdbHelp(device())}")
             } catch (e: IOException) {
-                if (confirming) tr("La TV ha rifiutato il telefono. Premi di nuovo il pulsante di accensione e accetta la richiesta sullo schermo.", "The TV refused the phone. Press the power button again and accept the request on screen.") else tr("Non risponde a $ip.\n\n$NO_ADB_HELP", "No answer at $ip.\n\n$NO_ADB_HELP")
+                if (confirming) tr("La TV ha rifiutato il telefono. Premi di nuovo il pulsante di accensione e accetta la richiesta sullo schermo.", "The TV refused the phone. Press the power button again and accept the request on screen.") else tr("Non risponde a $ip.\n\n${noAdbHelp(device())}", "No answer at $ip.\n\n${noAdbHelp(device())}")
             } catch (e: Exception) {
                 e.message.orEmpty()
             }
             if (problem != null) {
-                runOnUiThread { notice(tr("Fire TV non raggiungibile", "Fire TV not reachable"), problem) }
+                runOnUiThread { notice(tr("${deviceShort(device())} non raggiungibile", "${deviceShort(device())} not reachable"), problem) }
                 return@thread
             }
             prefs.edit().putString("adbHost", ip).apply()
@@ -1855,7 +1863,29 @@ class MainActivity : Activity() {
     private fun activeKodi(): SavedKodi? {
         val host = prefs.getString("host", "").orEmpty()
         if (host.isBlank()) return null
-        return SavedKodi("", "", host, prefs.getString("name", "").orEmpty(), prefs.getBoolean("manual", false), prefs.getString("adbHost", null))
+        return SavedKodi("", "", host, prefs.getString("name", "").orEmpty(), prefs.getBoolean("manual", false), prefs.getString("adbHost", null), prefs.getString("device", null))
+    }
+
+    // Su cosa gira il Kodi attivo: Fire TV se non è mai stato scelto (Device.kt)
+    private fun device(): DeviceKind = deviceKind(prefs.getString("device", null))
+
+    // Fire TV, Android TV o altro: al primo avvio e per ogni Kodi aggiunto, prima di cercarlo; poi da Impostazioni
+    private fun chooseDevice(first: Boolean = false, current: DeviceKind? = null, pick: (DeviceKind) -> Unit) {
+        val kinds = DeviceKind.entries
+        choiceSheet(if (first) tr("Benvenuto! Su cosa gira Kodi?", "Welcome! What does Kodi run on?") else tr("Su cosa gira Kodi?", "What does Kodi run on?"),
+            kinds.map { Choice(deviceLabel(it), deviceDetail(it)) }, current?.let { kinds.indexOf(it) } ?: -1) { pick(kinds[it]) }
+    }
+
+    // Da Impostazioni: cambia il dispositivo del Kodi attivo (e la sua voce nell'elenco)
+    private fun changeDevice() {
+        chooseDevice(current = device()) { kind ->
+            prefs.edit().putString("device", kind.id).apply()
+            val list = kodisFromJson(prefs.getString("kodis", null))
+            val activeId = prefs.getString("kodiActive", null)
+            if (activeId != null) storeKodis(list.map { if (it.id == activeId) it.copy(device = kind.id) else it }, activeId)
+            kodiChanged()
+            showSettings()
+        }
     }
 
     // I Kodi salvati, con dentro l'attivo aggiornato (il suo indirizzo può essere cambiato da solo)
@@ -1894,6 +1924,7 @@ class MainActivity : Activity() {
             .putBoolean("manual", kodi.manual)
             .putString("kodiActive", kodi.id)
             .apply { if (kodi.adbHost != null) putString("adbHost", kodi.adbHost) else remove("adbHost") }
+            .apply { if (kodi.device != null) putString("device", kodi.device) else remove("device") }
             .apply()
         kodiChanged()
         toast(tr("Ora su ${kodiTitle(kodi)}", "Now on ${kodiTitle(kodi)}"))
@@ -2009,7 +2040,8 @@ class MainActivity : Activity() {
 
     // Due modi alternativi per dire dov'è Kodi (ricerca in rete o IP scritto a mano) più l'accesso, comune a entrambi
     // adding = un Kodi in più (#182): il modulo parte vuoto e, salvato, il nuovo Kodi diventa quello attivo
-    private fun askKodiAddress(adding: Boolean = false) {
+    // device = appena scelto con chooseDevice (primo avvio o Kodi aggiunto); null = resta quello salvato
+    private fun askKodiAddress(adding: Boolean = false, device: DeviceKind? = null) {
         val saved = if (adding) "" else prefs.getString("host", "").orEmpty()
         val startManual = saved.isNotBlank() && prefs.getBoolean("manual", false)
         var chosen = if (startManual) "" else saved
@@ -2039,7 +2071,7 @@ class MainActivity : Activity() {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             setText(if (startManual) saved else "")
         }
-        val manualHelp = label(tr("L'IP è in Fire TV → Impostazioni → La mia Fire TV → Info → Rete. La porta è quella di Kodi, di solito 8080.", "The IP is in Fire TV → Settings → My Fire TV → About → Network. The port is Kodi's, usually 8080."))
+        val manualHelp = label(manualIpHelp(device ?: device()))
         val manualPanel = section(host, manualHelp)
 
         val network = currentNetwork()
@@ -2092,7 +2124,8 @@ class MainActivity : Activity() {
                 val newHost = if (manual) host.text.toString().trim() else chosen.ifBlank { saved }
                 if (adding && newHost.isBlank()) return@setPositiveButton
                 val before = if (adding) savedKodis() else emptyList()
-                if (adding) prefs.edit().remove("kodiActive").remove("adbHost").putString("name", "").apply()
+                if (adding) prefs.edit().remove("kodiActive").remove("adbHost").remove("device").putString("name", "").apply()
+                if (device != null) prefs.edit().putString("device", device.id).apply()
                 prefs.edit()
                     .putString("host", newHost)
                     .putString("name", if (manual) "" else kodiNames[newHost] ?: prefs.getString("name", ""))
@@ -2777,9 +2810,9 @@ class MainActivity : Activity() {
             setOnClickListener { onClick() }
         }
         val more = LinearLayout(this).apply {
-            listOf(
+            listOfNotNull(
                 pill("Timer") { chooseTimer() },
-                pill(tr("Accendi la TV", "Turn on the TV")) { wakeKodi() },
+                if (usesAdb(device())) pill(tr("Accendi la TV", "Turn on the TV")) { wakeKodi() } else null,
                 pill("−30 s") { video { kodi, id -> kodi.skip(id, -30) } },
                 pill("+30 s") { video { kodi, id -> kodi.skip(id, 30) } },
                 pill(tr("Vai al minuto", "Go to minute")) { now?.let { askSeek(it) { seconds -> video { kodi, id -> kodi.seekTo(id, seconds) } } } },
@@ -2882,14 +2915,17 @@ class MainActivity : Activity() {
                     if (login != null) tr("accesso con ${login.first}", "login as ${login.first}") else null,
                 ).joinToString(" · "),
                 then { askKodiAddress() }),
+            if (host.isBlank()) null else settingsRow(it.franc.casttokodi.R.drawable.ic_cast, tr("Dispositivo", "Device"),
+                deviceLabel(device()) + if (usesAdb(device())) "" else tr(" · senza accensione della TV", " · without turning on the TV"),
+                then { changeDevice() }),
             if (kodis.size > 1) settingsRow(it.franc.casttokodi.R.drawable.ic_remote, tr("Kodi in casa", "Kodi at home"),
                 kodis.joinToString(", ") { kodiTitle(it) } + tr(" · tieni premuta la barra di Kodi per cambiarlo", " · hold the Kodi bar to switch"),
                 then { showKodis() })
             else settingsRow(it.franc.casttokodi.R.drawable.ic_remote, tr("Aggiungi un altro Kodi", "Add another Kodi"),
-                tr("Un'altra Fire TV, un box o un PC con Kodi", "Another Fire TV, a box or a PC with Kodi"),
-                then { askKodiAddress(adding = host.isNotBlank()) }),
-            settingsRow(it.franc.casttokodi.R.drawable.ic_power, tr("Accendi la TV e apri Kodi", "Turn on the TV and open Kodi"),
-                if (adbHost != null) tr("Fire TV a $adbHost", "Fire TV at $adbHost") else tr("Serve il debug ADB sulla Fire TV", "Needs ADB debugging on the Fire TV"),
+                tr("Un'altra TV, un box o un PC con Kodi", "Another TV, a box or a PC with Kodi"),
+                then { chooseDevice { askKodiAddress(adding = host.isNotBlank(), device = it) } }),
+            if (!usesAdb(device())) null else settingsRow(it.franc.casttokodi.R.drawable.ic_power, tr("Accendi la TV e apri Kodi", "Turn on the TV and open Kodi"),
+                if (adbHost != null) tr("${deviceShort(device())} a $adbHost", "${deviceShort(device())} at $adbHost") else tr("Serve il debug ADB sulla ${deviceShort(device())}", "Needs ADB debugging on the ${deviceShort(device())}"),
                 then { wakeKodi() }),
             settingsHeading(tr("Siti", "Sites")),
             settingsRow(it.franc.casttokodi.R.drawable.ic_queue, tr("Anime: episodi successivi", "Anime: next episodes"), autoNextLabel(autoNext),
@@ -2923,7 +2959,7 @@ class MainActivity : Activity() {
             settingsHeading(tr("Aiuto", "Help")),
             settingsRow(it.franc.casttokodi.R.drawable.ic_checklist, tr("Controllo dell'impianto", "Setup check"), tr("Verifica con un tocco telefono, rete e Kodi", "Checks phone, network and Kodi with one tap"),
                 then { showSetupCheck() }),
-            settingsRow(it.franc.casttokodi.R.drawable.ic_article, tr("Log di Kodi", "Kodi log"), tr("Le ultime righe, da condividere se un video non parte", "The last lines, to share if a video won't start"),
+            if (!usesAdb(device())) null else settingsRow(it.franc.casttokodi.R.drawable.ic_article, tr("Log di Kodi", "Kodi log"), tr("Le ultime righe, da condividere se un video non parte", "The last lines, to share if a video won't start"),
                 then { showKodiLog() }),
             settingsRow(it.franc.casttokodi.R.drawable.ic_bug_report, tr("Segnala un problema", "Report a problem"), problemLabel(),
                 then { showProblemReport() }),
@@ -3080,7 +3116,7 @@ class MainActivity : Activity() {
         val playing = miniNow?.takeIf { it.playerId != null }
         homeKodiTitle.text = if (host.isBlank()) tr("Kodi non ancora scelto", "Kodi not chosen yet") else name
         homeKodiStatus.text = when {
-            host.isBlank() -> tr("Scegli la Fire TV con Kodi per mandarle i video", "Pick the Fire TV with Kodi to send it videos")
+            host.isBlank() -> tr("Scegli dov'è Kodi per mandargli i video", "Pick where Kodi is to send it videos")
             playing != null -> tr("Sta riproducendo: ${queueLabel(playing.file, playing.title, loadTitles())}", "Playing: ${queueLabel(playing.file, playing.title, loadTitles())}")
             kodiReachable == true -> tr("Acceso, nessun video in corso", "On, no video playing")
             kodiReachable == false -> tr("Spento o non raggiungibile", "Off or not reachable")
@@ -3089,7 +3125,8 @@ class MainActivity : Activity() {
         val (label, action) = when {
             host.isBlank() -> tr("Scegli", "Choose") to { askKodiAddress() }
             kodiReachable == true -> tr("Telecomando", "Remote") to { showPlayer() }
-            else -> tr("Accendi", "Turn on") to { wakeKodi() }
+            usesAdb(device()) -> tr("Accendi", "Turn on") to { wakeKodi() }
+            else -> tr("Riprova", "Retry") to { readMini() }
         }
         homeKodiButton.text = label
         homeKodiButton.setOnClickListener { action() }
@@ -3291,7 +3328,7 @@ class MainActivity : Activity() {
             miniStatus.text = if (playing != null) tr("Acceso, niente in riproduzione", "On, nothing playing") else tr("Spento o non raggiungibile", "Off or not reachable")
             miniProgress.visibility = View.GONE
             // Spento: il pulsante accende la TV; acceso e fermo: non serve
-            miniPlay.visibility = if (playing == null) View.VISIBLE else View.GONE
+            miniPlay.visibility = if (playing == null && usesAdb(device())) View.VISIBLE else View.GONE
             miniPlay.setImageDrawable(icon(it.franc.casttokodi.R.drawable.ic_power, onSurface))
             miniPlay.contentDescription = tr("Accendi la TV e apri Kodi", "Turn on the TV and open Kodi")
             return
@@ -3941,17 +3978,18 @@ class MainActivity : Activity() {
     // accensione, e lo si può condividere. La Fire TV è all'ultimo IP ADB che ha funzionato o a quello di Kodi.
     private fun showKodiLog() {
         val ip = prefs.getString("adbHost", null) ?: adbHost(prefs.getString("host", "").orEmpty())
+        if (!usesAdb(device())) return notice(tr("Log di Kodi", "Kodi log"), tr("Il log si legge via ADB, che c'è solo su Fire TV e Android TV: su questo dispositivo aprilo da Kodi.", "The log is read over ADB, which only Fire TV and Android TV have: on this device open it from Kodi."))
         if (ip.isBlank()) return notice(tr("Log di Kodi", "Kodi log"), tr("Prima scegli Kodi o accendi la TV con il pulsante di accensione.", "First choose Kodi or turn on the TV with the power button."))
         toast(tr("Leggo il log di Kodi…", "Reading the Kodi log…"))
         thread {
             val log = try {
                 adbShell(ip, adbKeys(), ADB_KEY_NAME, KODI_LOG, onConfirm = {
                     runOnUiThread {
-                        notice(tr("Conferma sulla TV", "Confirm on the TV"), tr("La Fire TV chiede se consentire il debug da questo telefono: spunta \"Consenti sempre da questo computer\" e premi OK.", "The Fire TV asks whether to allow debugging from this phone: tick \"Always allow from this computer\" and press OK."))
+                        notice(tr("Conferma sulla TV", "Confirm on the TV"), tr("La TV chiede se consentire il debug da questo telefono: spunta \"Consenti sempre da questo computer\" e premi OK.", "The TV asks whether to allow debugging from this phone: tick \"Always allow from this computer\" and press OK."))
                     }
                 })
             } catch (e: Exception) {
-                runOnUiThread { notice(tr("Log di Kodi non leggibile", "Can't read the Kodi log"), tr("Non risponde a $ip (${e.message}).\n\n$NO_ADB_HELP", "No answer at $ip (${e.message}).\n\n$NO_ADB_HELP")) }
+                runOnUiThread { notice(tr("Log di Kodi non leggibile", "Can't read the Kodi log"), tr("Non risponde a $ip (${e.message}).\n\n${noAdbHelp(device())}", "No answer at $ip (${e.message}).\n\n${noAdbHelp(device())}")) }
                 return@thread
             }
             runOnUiThread {
@@ -4037,9 +4075,12 @@ class MainActivity : Activity() {
             runOnUiThread { discoverKodi { found = it; searched.countDown() } }
             searched.await(10, TimeUnit.SECONDS)
             show(announceStep(host, found.filter { it !in otherKodis().map { k -> k.host } }))
-            val adbIp = prefs.getString("adbHost", null) ?: ipv4Of(host)
-            if (adbIp != null) progress(tr("Guardo il debug ADB della Fire TV…", "Checking the Fire TV's ADB debugging…"))
-            show(adbStep(adbIp, adbIp != null && findAdb(listOf(adbIp), timeout = 1500).isNotEmpty()))
+            // Su un PC, un Raspberry o una Xbox l'ADB non c'è: il passo non serve
+            if (usesAdb(device())) {
+                val adbIp = prefs.getString("adbHost", null) ?: ipv4Of(host)
+                if (adbIp != null) progress(tr("Guardo il debug ADB della TV…", "Checking the TV's ADB debugging…"))
+                show(adbStep(adbIp, adbIp != null && findAdb(listOf(adbIp), timeout = 1500).isNotEmpty()))
+            }
             runOnUiThread {
                 spinner.visibility = View.GONE
                 status.text = checkSummary(steps)
@@ -4152,11 +4193,14 @@ class MainActivity : Activity() {
             val kodiLog = if (ip.isBlank()) {
                 problem = tr("Kodi non ancora scelto", "Kodi not chosen yet")
                 null
+            } else if (!usesAdb(device())) {
+                problem = tr("Kodi su un ${deviceLabel(DeviceKind.OTHER).lowercase()}: il log non si legge dal telefono", "Kodi on an ${deviceLabel(DeviceKind.OTHER).lowercase()}: the log can't be read from the phone")
+                null
             } else try {
                 // Niente avviso "Conferma sulla TV" qui: se la Fire TV chiede il consenso, il log si legge dalla riga Log di Kodi
                 adbShell(ip, adbKeys(), ADB_KEY_NAME, KODI_LOG, onConfirm = {}, confirmTimeout = 5000)
             } catch (e: Exception) {
-                problem = tr("la Fire TV non risponde a $ip: ${e.message ?: e.javaClass.simpleName}", "the Fire TV doesn't answer at $ip: ${e.message ?: e.javaClass.simpleName}")
+                problem = tr("la TV non risponde a $ip: ${e.message ?: e.javaClass.simpleName}", "the TV doesn't answer at $ip: ${e.message ?: e.javaClass.simpleName}")
                 null
             }
             val report = problemReport(installedVersion(), Build.VERSION.SDK_INT, log, kodiLog, problem)
@@ -4382,9 +4426,9 @@ class MainActivity : Activity() {
         prefs.edit().putString("timerAction", action.id).apply()
         toast(tr("Avvio il timer…", "Starting the timer…"))
         thread {
-            val onTv = ip.isNotBlank() && runCatching {
+            val onTv = ip.isNotBlank() && usesAdb(device()) && runCatching {
                 adbShell(ip, adbKeys(), ADB_KEY_NAME, timerCommand(seconds, action, token), onConfirm = {
-                    runOnUiThread { notice(tr("Conferma sulla TV", "Confirm on the TV"), tr("La Fire TV chiede se consentire il debug da questo telefono: spunta \"Consenti sempre da questo computer\" e premi OK.", "The Fire TV asks whether to allow debugging from this phone: tick \"Always allow from this computer\" and press OK.")) }
+                    runOnUiThread { notice(tr("Conferma sulla TV", "Confirm on the TV"), tr("La TV chiede se consentire il debug da questo telefono: spunta \"Consenti sempre da questo computer\" e premi OK.", "The TV asks whether to allow debugging from this phone: tick \"Always allow from this computer\" and press OK.")) }
                 })
             }.isSuccess
             runOnUiThread {
@@ -5597,9 +5641,10 @@ class MainActivity : Activity() {
         banner.visibility = View.VISIBLE
     }
 
-    private fun section(vararg views: View) = LinearLayout(this).apply {
+    // null = una riga che qui non serve (es. ⏻ su un dispositivo senza ADB)
+    private fun section(vararg views: View?) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        views.forEach { addView(it) }
+        views.forEach { if (it != null) addView(it) }
     }
 
     private fun label(text: String) = TextView(this).apply {
