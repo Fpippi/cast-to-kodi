@@ -22,11 +22,19 @@ class Streams(private val relay: Relay, private val localIp: () -> String?) {
 
     // Alcuni player (StreamingCommunity con vidxgo, 2026-10-21) danno playlist con un token che vale una volta sola:
     // la copia scaricata per il WebView si riusa all'invio, senza rifare la richiesta
-    fun capture(url: String, body: ByteArray, finalUrl: String) = synchronized(captured) {
+    fun capture(url: String, body: ByteArray, finalUrl: String, now: Long = System.currentTimeMillis()) = synchronized(captured) {
         captured.remove(url)
         captured[url] = body to finalUrl
+        capturedAt[url] = now
         while (captured.size > 30) captured.remove(captured.keys.first())
+        capturedAt.keys.retainAll(captured.keys)
     }
+
+    // Quando la copia è stata presa (ms), per capire all'invio se il link dei pezzi può essere già scaduto (#65:
+    // vidxgo, ~3 minuti). null senza copia.
+    private val capturedAt = HashMap<String, Long>()
+    fun capturedAge(url: String, now: Long = System.currentTimeMillis()): Long? =
+        synchronized(captured) { capturedAt[url] }?.let { now - it }
 
     // Playlist che il sito ha rifiutato all'app (capturePlaylist) e che il WebView ha poi scaricato da sé: indirizzo →
     // motivo. Senza copia il telefono non la rilegge per Kodi (StreamingCommunity con vidxgo, 2026-12-26: 403 all'app,

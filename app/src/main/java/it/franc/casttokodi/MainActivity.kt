@@ -1295,10 +1295,23 @@ class MainActivity : Activity() {
     // typed: utente e password appena scritti nel dialogo dopo un 401, al posto di quelli salvati.
     // page: la pagina del video, o il video stesso quando è arrivato da Condividi senza pagina.
     // name: il nome da mostrare, quando la pagina non è quella aperta ("Riprendi su Kodi" dalla pagina iniziale)
-    private fun sendToKodi(video: Video, queued: Boolean, typed: Pair<String, String>? = null, page: String = pageUrl, name: String? = null) {
+    private fun sendToKodi(video: Video, queued: Boolean, typed: Pair<String, String>? = null, page: String = pageUrl, name: String? = null, anyAge: Boolean = false) {
         if (sending) return
         val host = prefs.getString("host", "").orEmpty()
         if (host.isBlank()) return askKodiAddress()
+        val age = streams.capturedAge(video.url)
+        if (!anyAge && staleLink(age)) {
+            val minutes = age!! / 60_000
+            AlertDialog.Builder(this)
+                .setTitle(tr("Il link potrebbe essere scaduto", "The link may have expired"))
+                .setMessage(tr(
+                    "Il player ha preso questo video $minutes minuti fa e su alcuni siti il link vale solo pochi minuti: Kodi non partirebbe o si fermerebbe presto. Ricarica la pagina, avvia il player e manda di nuovo.",
+                    "The player got this video $minutes minutes ago, and on some sites the link only lasts a few minutes: Kodi would not start or would stop soon. Reload the page, start the player and send again."))
+                .setPositiveButton(tr("Ricarica la pagina", "Reload the page")) { _, _ -> web.reload() }
+                .setNegativeButton(tr("Manda lo stesso", "Send anyway")) { _, _ -> sendToKodi(video, queued, typed, page, name, anyAge = true) }
+                .show()
+            return
+        }
         val network = currentNetwork()
         val login = typed ?: savedLogin(host, network)
         val kodi = Kodi(host, login?.let { (user, password) -> "$user:$password" }.orEmpty())
@@ -1338,10 +1351,10 @@ class MainActivity : Activity() {
                     kodi.playNow(kodiItem(video.url, video.referer, userAgent, title, viaPhone = true, siteSubtitles) { subtitlesSent = it }.also { sentFile = it.getString("file") })
                 }
             } catch (e: IOException) {
-                done { relocateKodi(host) { sendToKodi(video, queued, typed, page, name) } }
+                done { relocateKodi(host) { sendToKodi(video, queued, typed, page, name, anyAge = true) } }
                 return@thread
             } catch (e: Unauthorized) {
-                done { askLogin(host, login, wrong = login != null) { sendToKodi(video, queued, it, page, name) } }
+                done { askLogin(host, login, wrong = login != null) { sendToKodi(video, queued, it, page, name, anyAge = true) } }
                 return@thread
             } catch (e: Refused) {
                 done { notice(tr("Non messo in coda", "Not queued"), e.message.orEmpty()) }
