@@ -150,11 +150,12 @@ fun probeNote(name: String, code: Int, contentType: String?, data: ByteArray): S
 fun requestShape(method: String, url: String): String {
     val uri = try { java.net.URI(url) } catch (e: Exception) { return "$method ?" }
     val path = (uri.rawPath ?: "").split('/').joinToString("/") { part ->
-        if (part.length > 24 || (part.length > 12 && part.count { it.isDigit() } > 3)) "…" else part.replace(Regex("\\d+"), "N")
+        if (part.length > 24 || (part.length > 12 && part.none { it in "-._" } && part.count { it.isDigit() } > 3)) "…" else part.replace(Regex("\\d+"), "N")
     }
     val query = uri.rawQuery?.split('&')?.map { it.substringBefore('=') }?.filter { it.isNotEmpty() }?.sorted()?.distinct()
         ?.joinToString("&")?.let { "?$it" }.orEmpty()
-    return "$method ${uri.host ?: "?"}$path$query"
+    val port = if (uri.port == -1) "" else ":${uri.port}"
+    return "$method ${uri.host ?: "?"}$port$path$query"
 }
 
 // Le richieste di un player per window millisecondi da start: per ogni forma quante volte, la prima e l'ultima (secondi
