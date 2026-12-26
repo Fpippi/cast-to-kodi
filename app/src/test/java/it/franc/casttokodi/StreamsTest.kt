@@ -3,6 +3,7 @@ package it.franc.casttokodi
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.URL
@@ -255,5 +256,16 @@ class StreamsTest {
             assertEquals(8L, preview.seconds)
             assertEquals(null, preview.sample)
         }
+    }
+
+    @Test
+    fun linkVecchioAllInvio() {
+        val streams = Streams(Relay()) { "127.0.0.1" }
+        assertEquals(null, streams.capturedAge("https://cdn.example/a/master.m3u8"))
+        streams.capture("https://cdn.example/a/master.m3u8", "#EXTM3U".toByteArray(), "https://cdn.example/a/master.m3u8", now = 1_000)
+        assertEquals(60_000L, streams.capturedAge("https://cdn.example/a/master.m3u8", now = 61_000))
+        assertFalse(staleLink(streams.capturedAge("https://cdn.example/a/master.m3u8", now = 61_000)))
+        assertTrue(staleLink(streams.capturedAge("https://cdn.example/a/master.m3u8", now = 3 * 60_000L)))
+        assertFalse(staleLink(null))
     }
 }

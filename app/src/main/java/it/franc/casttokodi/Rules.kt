@@ -500,3 +500,10 @@ fun trackLabel(language: String, name: String, number: Int): String {
     val extra = name.trim().takeIf { it.isNotEmpty() && !it.equals(lang, ignoreCase = true) && !it.equals(language, ignoreCase = true) }
     return listOfNotNull(lang, extra).joinToString(" · ").ifEmpty { tr("Traccia $number", "Track $number") }
 }
+
+// #65 (player vidxgo, 2026-12-26): i pezzi del video smettono di rispondere ~3 minuti dopo che il player ha ricevuto la
+// playlist, e Kodi con un link già vecchio non parte ("Error when loading first segment"). Oltre questa età della copia
+// (Streams.capturedAge) l'invio propone di ricaricare la pagina.
+const val STALE_LINK_MS = 2 * 60_000L
+
+fun staleLink(age: Long?): Boolean = age != null && age > STALE_LINK_MS

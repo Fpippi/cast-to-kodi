@@ -9,6 +9,7 @@ elenco diventa la descrizione della release. Prima della PR `develop` → `main`
 
 ## 2.7.7
 - **Film con un link che dura pochi minuti** (alcuni player): dopo **Manda a Kodi** il telefono rinnova il link per tutto il film, così Kodi non si ferma dopo 3 minuti. Il telefono deve restare acceso e sul Wi-Fi (lo schermo può spegnersi); una notifica dice quante volte il link è stato rinnovato e si chiude da sola quando Kodi smette di chiedere il video.
+- Se il player ha preso il video da più di 2 minuti, **Manda a Kodi** avvisa che il link potrebbe essere scaduto e propone di ricaricare la pagina: su alcuni siti il link vale pochi minuti e Kodi non partirebbe.
 
 - **Video con l'audio a parte che Kodi non apriva**: Kodi passa al lettore solo gli header che conosce e scartava in
   silenzio Sec-Fetch-*, che alcuni server vogliono anche sui singoli pezzi del video (senza, rispondono con una pagina
