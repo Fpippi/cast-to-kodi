@@ -26,17 +26,36 @@ class Streams(private val relay: Relay, private val localIp: () -> String?) {
         while (captured.size > 30) captured.remove(captured.keys.first())
     }
 
+    // Playlist che il sito ha rifiutato all'app (capturePlaylist) e che il WebView ha poi scaricato da sé: indirizzo →
+    // motivo. Senza copia il telefono non la rilegge per Kodi (StreamingCommunity con vidxgo, 2026-12-26: 403 all'app,
+    // il player parte solo così), e lo si dice invece di mandare in silenzio un link che Kodi non aprirà
+    private val refusedPlaylists = LinkedHashMap<String, String>()
+
+    fun refused(url: String, reason: String) = synchronized(refusedPlaylists) {
+        refusedPlaylists.remove(url)
+        refusedPlaylists[url] = reason
+        while (refusedPlaylists.size > 30) refusedPlaylists.remove(refusedPlaylists.keys.first())
+    }
+
     // Kodi accetta gli header HTTP accodati all'URL: url|Header=valore&Header2=valore.
     // Da un thread di background: per le playlist HLS si legge la master e si manda una sola qualità (bestVariant).
     // viaPhone: playlist e chiave le passa il telefono (Relay), per i video che Kodi apre subito, e con loro i
     // sottotitoli della master e quelli caricati dalla pagina (subtitles); onSubtitles riceve le tracce passate a Kodi.
+    // onUnreadable: il telefono non è riuscito a leggere la playlist (con il motivo); il link va a Kodi com'è.
     fun kodiFile(
         url: String, headers: List<Pair<String, String>>, viaPhone: Boolean,
-        subtitles: List<SiteSubtitle> = emptyList(), onSubtitles: (List<SubtitleTrack>) -> Unit = {},
+        subtitles: List<SiteSubtitle> = emptyList(), onUnreadable: (String) -> Unit = {},
+        onSubtitles: (List<SubtitleTrack>) -> Unit = {},
     ): String {
         val suffix = headers.joinToString("&") { (name, value) -> "$name=${enc(value)}" }
         if (url.substringBefore('?').lowercase().endsWith(".mp4")) return "$url|$suffix"
-        val master = try { download(url, headers) } catch (e: Exception) { null }
+        val master = try {
+            download(url, headers)
+        } catch (e: Exception) {
+            // Il primo rifiuto (quello al posto del WebView) dice di più: il secondo è solo la conseguenza
+            onUnreadable(synchronized(refusedPlaylists) { refusedPlaylists[url] } ?: e.message ?: e.javaClass.simpleName)
+            null
+        }
         val text = master?.let { String(it.first) }
         val quality = text?.let { bestVariant(it, master.second) } ?: url
         if (!viaPhone) return "$quality|$suffix"
@@ -136,6 +155,8 @@ class Streams(private val relay: Relay, private val localIp: () -> String?) {
         conn.connectTimeout = 5000
         conn.readTimeout = 5000
         headers.forEach { (name, value) -> conn.setRequestProperty(name, value) }
+        val code = conn.responseCode
+        if (code !in 200..299) throw IOException("HTTP $code")
         val body = conn.inputStream.use { it.readBytes() }
         return body to conn.url.toString()
     }

@@ -1403,7 +1403,18 @@ class MainActivity : Activity() {
         url: String, referer: String, userAgent: String, title: String, viaPhone: Boolean = false,
         subtitles: List<SiteSubtitle> = emptyList(), onSubtitles: (List<SubtitleTrack>) -> Unit = {},
     ): JSONObject {
-        val file = streams.kodiFile(url, streamHeaders(url, referer, userAgent), viaPhone, subtitles, onSubtitles)
+        val file = streams.kodiFile(url, streamHeaders(url, referer, userAgent), viaPhone, subtitles, onSubtitles = onSubtitles, onUnreadable = { reason ->
+            val host = Uri.parse(url).host.orEmpty()
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) notice(
+                    tr("Il telefono non legge il video", "The phone can't read the video"),
+                    tr(
+                        "$host non ha dato la playlist al telefono ($reason). Il link va a Kodi così com'è, ma probabilmente non partirà: alcuni siti lo accettano una volta sola o solo dal browser.",
+                        "$host didn't give the playlist to the phone ($reason). The link goes to Kodi as it is, but it probably won't start: some sites accept it only once or only from the browser.",
+                    ),
+                )
+            }
+        })
         rememberTitle(queueKey(file), title)
         return JSONObject().put("file", file)
     }
@@ -1428,7 +1439,8 @@ class MainActivity : Activity() {
 
     // Alcuni player (StreamingCommunity con vidxgo, 2026-10-21) danno playlist con un token che vale una volta sola:
     // dopo il browser, il telefono e Kodi ricevono 403. Le playlist .m3u8 le scarica l'app al posto del WebView, con i
-    // suoi header e cookie, e se ne tiene una copia per l'invio a Kodi. null (il WebView fa da sé) se qualcosa va storto.
+    // suoi header e cookie, e se ne tiene una copia per l'invio a Kodi. null (il WebView fa da sé) se qualcosa va storto
+    // o se il sito risponde con un errore.
     private fun capturePlaylist(request: WebResourceRequest): WebResourceResponse? = try {
         val url = request.url.toString()
         val conn = URL(url).openConnection() as HttpURLConnection
@@ -1446,12 +1458,19 @@ class MainActivity : Activity() {
         val code = conn.responseCode
         val body = (if (code < 400) conn.inputStream else conn.errorStream)?.use { it.readBytes() } ?: ByteArray(0)
         conn.headerFields["Set-Cookie"]?.forEach { cookies.setCookie(url, it) }
-        if (code in 200..299) streams.capture(url, body, conn.url.toString())
-        WebResourceResponse(
-            conn.contentType?.substringBefore(';')?.trim() ?: "application/vnd.apple.mpegurl", "utf-8", code,
-            conn.responseMessage?.takeIf { it.isNotBlank() } ?: "OK", forwardedHeaders(conn.headerFields, origin),
-            ByteArrayInputStream(body)
-        )
+        if (code !in 200..299) {
+            // Rifiutata all'app ma forse non al WebView (header che solo il browser manda: 2026-12-26, vidxgo dava 403
+            // all'app e il player sul telefono non partiva più). Il WebView riprova da sé, senza copia per Kodi.
+            streams.refused(url, "HTTP $code")
+            null
+        } else {
+            streams.capture(url, body, conn.url.toString())
+            WebResourceResponse(
+                conn.contentType?.substringBefore(';')?.trim() ?: "application/vnd.apple.mpegurl", "utf-8", code,
+                conn.responseMessage?.takeIf { it.isNotBlank() } ?: "OK", forwardedHeaders(conn.headerFields, origin),
+                ByteArrayInputStream(body)
+            )
+        }
     } catch (e: Exception) {
         null
     }

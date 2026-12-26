@@ -31,6 +31,9 @@ elenco diventa la descrizione della release. Prima della PR `develop` → `main`
   guardare smettono di funzionare, l'app lo dice e mette nel diario cosa ha trovato nella pagina.
 - **Copertina da MyAnimeList**: se il sito non dà la copertina della serie, in Continua a guardare compare quella di
   MyAnimeList.
+- **Video che il sito dà solo al browser**: se un sito rifiuta la playlist quando la chiede l'app, il player sul
+  telefono riprova da solo e riparte; all'invio l'app dice che il telefono non è riuscito a leggere il video, con il
+  motivo, invece di mandare a Kodi in silenzio un link che non si apre.
 
 ## 2.6.3
 
