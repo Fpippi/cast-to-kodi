@@ -348,6 +348,9 @@ private val KODI_PASSED_HEADERS = setOf(
     "x-correlation-id",
 )
 
+// Minuti dopo l'invio in cui il telefono riprova un pezzo (Streams.probeLater)
+val LATER_PROBE_MINUTES = listOf(1, 3, 5, 8)
+
 // La parte dopo "|" del link per Kodi: Header=valore&Header2=valore, con "!" davanti ai nomi che Kodi non conosce.
 fun kodiHeaders(headers: List<Pair<String, String>>): String = headers.joinToString("&") { (name, value) ->
     val key = if (name.lowercase() in KODI_PASSED_HEADERS || name.startsWith("!")) name else "!$name"
