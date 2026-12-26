@@ -106,11 +106,11 @@ class BrowserFetchHeadersTest {
         val variants = segmentRequestVariants(headers).toMap()
         assertEquals(4, variants.size)
         assertTrue(variants.values.first().contains("Range" to "bytes=0-"))
-        assertFalse(variants["senza cookie"]!!.any { it.first == "Cookie" })
+        assertFalse(variants["cookie tolti"]!!.any { it.first == "Cookie" })
         assertEquals(listOf("Referer", "User-Agent", "Cookie"), variants["senza Origin e Sec-Fetch"]!!.map { it.first })
         assertEquals(listOf("User-Agent" to "UA"), variants["solo User-Agent"])
         val ts = ByteArray(188 * 3) { if (it % 188 == 0) 0x47 else 0 }
-        assertEquals("senza cookie: HTTP 200 · video/MP2T · MPEG-TS", probeNote("senza cookie", 200, "video/MP2T", ts))
+        assertEquals("cookie tolti: HTTP 200 · video/MP2T · MPEG-TS", probeNote("cookie tolti", 200, "video/MP2T", ts))
         assertEquals("x: HTTP 200 · text/html · non MPEG-TS, inizio 3c 68 74 6d 6c 3e", probeNote("x", 200, "text/html", "<html>".toByteArray()))
     }
 }

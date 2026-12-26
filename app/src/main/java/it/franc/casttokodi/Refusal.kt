@@ -130,7 +130,7 @@ fun segmentRequestVariants(headers: List<Pair<String, String>>): List<Pair<Strin
     fun without(vararg names: String) = headers.filterNot { (name, _) -> names.any { name.equals(it, true) } || (names.contains("Sec-Fetch") && name.startsWith("Sec-Fetch", true)) }
     return listOf(
         tr("come ffmpeg (Range, Icy-MetaData)", "like ffmpeg (Range, Icy-MetaData)") to headers + listOf("Range" to "bytes=0-", "Icy-MetaData" to "1"),
-        tr("senza cookie", "without cookies") to without("Cookie"),
+        tr("cookie tolti", "cookies removed") to without("Cookie"),
         tr("senza Origin e Sec-Fetch", "without Origin and Sec-Fetch") to without("Origin", "Sec-Fetch"),
         tr("solo User-Agent", "User-Agent only") to headers.filter { it.first.equals("User-Agent", true) },
     )

@@ -1406,7 +1406,7 @@ class MainActivity : Activity() {
         val file = streams.kodiFile(url, streamHeaders(url, referer, userAgent), viaPhone, subtitles, onSubtitles = onSubtitles, onSegments = { note ->
             // Video con l'audio a parte: com'è fatto il primo pezzo, una volta per sito finché l'app è aperta
             if (segmentsLogged.add(Uri.parse(url).host.orEmpty())) ErrorLog.record(tr("Pezzi del video", "Video segments"), note())
-        }, onUnreadable = { reason ->
+        }, onLater = if (!viaPhone) null else { note: String -> ErrorLog.record(tr("Pezzi più tardi", "Segments later"), "${Uri.parse(url).host}\n$note") }, onUnreadable = { reason ->
             val host = Uri.parse(url).host.orEmpty()
             runOnUiThread {
                 if (!isFinishing && !isDestroyed) notice(

@@ -12,6 +12,8 @@ elenco diventa la descrizione della release. Prima della PR `develop` → `main`
 - **Video con l'audio a parte che Kodi non apriva**: Kodi passa al lettore solo gli header che conosce e scartava in
   silenzio Sec-Fetch-*, che alcuni server vogliono anche sui singoli pezzi del video (senza, rispondono con una pagina
   di errore al posto del pezzo). Ora l'app li manda con il prefisso che Kodi lascia passare.
+- **Diario**: dopo *Manda a Kodi* il telefono riprova a 1, 3, 5 e 8 minuti il pezzo che Kodi starebbe scaricando e
+  scrive nel diario cosa risponde il server, per capire perché alcuni film saltano in avanti e si chiudono dopo pochi minuti.
 
 ## 2.7.6
 

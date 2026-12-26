@@ -110,6 +110,17 @@ class StreamsTest {
         }
     }
 
+    // Diagnosi dei pezzi più tardi: il telefono richiede il pezzo che Kodi starebbe scaricando e lo dice nel diario
+    @Test
+    fun pezziPiuTardiNelDiario() = withRelay { streams ->
+        FakeSite().use { site ->
+            val lines = java.util.concurrent.LinkedBlockingQueue<String>()
+            streams.probeLater("${site.base}/1080p.m3u8", headers, { lines.add(it) }, minutesList = listOf(0), minute = 1)
+            val line = lines.poll(5, java.util.concurrent.TimeUnit.SECONDS)
+            assertTrue(line, line != null && "dopo 0 min" in line && "HTTP 200" in line && "come ffmpeg" in line)
+        }
+    }
+
     // In coda niente sottotitoli dal telefono: il link resta quello diretto
     @Test
     fun inCodaSenzaSottotitoli() = withRelay { streams ->

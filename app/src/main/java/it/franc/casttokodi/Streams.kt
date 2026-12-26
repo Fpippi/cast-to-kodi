@@ -1,5 +1,6 @@
 package it.franc.casttokodi
 
+import kotlin.concurrent.thread
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -46,7 +47,8 @@ class Streams(private val relay: Relay, private val localIp: () -> String?) {
     fun kodiFile(
         url: String, headers: List<Pair<String, String>>, viaPhone: Boolean,
         subtitles: List<SiteSubtitle> = emptyList(), onUnreadable: (String) -> Unit = {},
-        onSegments: (() -> String) -> Unit = {}, onSubtitles: (List<SubtitleTrack>) -> Unit = {},
+        onSegments: (() -> String) -> Unit = {}, onLater: ((String) -> Unit)? = null,
+        onSubtitles: (List<SubtitleTrack>) -> Unit = {},
     ): String {
         val suffix = kodiHeaders(headers)
         if (url.substringBefore('?').lowercase().endsWith(".mp4")) return "$url|$suffix"
@@ -64,7 +66,7 @@ class Streams(private val relay: Relay, private val localIp: () -> String?) {
         text?.let { audioVariant(it, master.second) }?.let { variant ->
             val parts = listOf("Video" to variant.video, "Audio" to variant.audio) // non tradurre
             onSegments { parts.joinToString("\n\n") { (label, playlist) -> segmentReport(label, playlist, headers) } }
-            withAudio(variant, headers)?.let { return "$it|$suffix" }
+            withAudio(variant, headers)?.let { onLater?.let { later -> probeLater(variant.video, headers, later) }; return "$it|$suffix" }
         }
         val stream = relayed(quality, headers)?.let { (playlist, seconds) ->
             val tracks = pickSubtitles(
@@ -73,6 +75,7 @@ class Streams(private val relay: Relay, private val localIp: () -> String?) {
             )
             if (tracks.isEmpty()) playlist else withSubtitles(playlist, seconds, bandwidthOf(text, master?.second, quality), tracks)?.also { onSubtitles(tracks) } ?: playlist
         } ?: quality
+        if (stream != quality) onLater?.let { probeLater(quality, headers, it) }
         return "$stream|$suffix"
     }
 
@@ -190,6 +193,31 @@ class Streams(private val relay: Relay, private val localIp: () -> String?) {
         segmentNote(label, URL(first).host, method, conn.contentType, data, decrypted) + "\n" + cookie + "\n" + probes
     } catch (e: Exception) {
         "$label: ${e.message ?: e.javaClass.simpleName}"
+    }
+
+    // Diagnosi: con alcuni player Kodi riceve pezzi buoni per circa 3 minuti dall'invio, poi qualcosa che non è video
+    // (il film salta in avanti e si chiude, 2.7.7-prova). Il telefono chiede al minuto 1, 3, 5 e 8 il pezzo che Kodi
+    // starebbe scaricando, con le intestazioni di Kodi: se anche lui riceve altro il link scade, se no conta come chiede Kodi.
+    internal fun probeLater(
+        playlist: String, headers: List<Pair<String, String>>, report: (String) -> Unit,
+        minutesList: List<Int> = LATER_PROBE_MINUTES, minute: Long = 60_000L,
+    ) {
+        val start = System.currentTimeMillis()
+        thread(isDaemon = true) {
+            try {
+                val (body, finalUrl) = download(playlist, headers)
+                val media = String(body)
+                for (minutes in minutesList) {
+                    Thread.sleep(maxOf(0L, start + minutes * minute - System.currentTimeMillis()))
+                    val at = minutes * 60.0 + 30
+                    val url = segmentAt(media, finalUrl, at)?.url ?: continue
+                    val name = tr("dopo $minutes min, pezzo al secondo ${at.toInt()}", "after $minutes min, segment at second ${at.toInt()}")
+                    report(listOf(probeLine(name, url, headers), probeLine(name + " " + tr("come ffmpeg", "like ffmpeg"), url, headers + listOf("Range" to "bytes=0-", "Icy-MetaData" to "1"))).joinToString("\n"))
+                }
+            } catch (e: Exception) {
+                report(e.message ?: e.javaClass.simpleName)
+            }
+        }
     }
 
     // Lo stesso pezzo chiesto in un altro modo (vedi segmentRequestVariants): stato, tipo e se è MPEG-TS, primi 64 KB
