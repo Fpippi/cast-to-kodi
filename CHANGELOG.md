@@ -7,6 +7,13 @@ elenco diventa la descrizione della release. Prima della PR `develop` → `main`
 - **Y** (1.0.0 → 1.1.0) per le funzioni nuove;
 - **Z** (1.0.0 → 1.0.1) per le correzioni.
 
+## 2.7.3
+
+- **Video con l'audio in una traccia a parte**: prima Kodi riceveva la playlist con tutte le qualità e tutte le
+  lingue, e sulla Fire TV si fermava con *Playback failed* prima di partire. Ora il telefono gli passa solo la
+  qualità migliore con la traccia audio predefinita, come già faceva per gli altri video. I sottotitoli di questi
+  video per ora non passano dal telefono.
+
 ## 2.7.2
 
 - **Video che il sito dà solo al browser, secondo tentativo**: l'app e Kodi chiedono la playlist con le stesse
