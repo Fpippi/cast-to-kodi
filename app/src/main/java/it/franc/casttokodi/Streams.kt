@@ -59,6 +59,8 @@ class Streams(private val relay: Relay, private val localIp: () -> String?) {
         val text = master?.let { String(it.first) }
         val quality = text?.let { bestVariant(it, master.second) } ?: url
         if (!viaPhone) return "$quality|$suffix"
+        // Audio a parte: master piccola dal telefono, con la qualità migliore e una traccia audio
+        text?.let { audioVariant(it, master.second) }?.let { variant -> withAudio(variant, headers)?.let { return "$it|$suffix" } }
         val stream = relayed(quality, headers)?.let { (playlist, seconds) ->
             val tracks = pickSubtitles(
                 (text?.let { masterSubtitles(it, master.second) }.orEmpty().mapNotNull { renditionTrack(it, headers) }) +
@@ -67,6 +69,20 @@ class Streams(private val relay: Relay, private val localIp: () -> String?) {
             if (tracks.isEmpty()) playlist else withSubtitles(playlist, seconds, bandwidthOf(text, master?.second, quality), tracks)?.also { onSubtitles(tracks) } ?: playlist
         } ?: quality
         return "$stream|$suffix"
+    }
+
+    // Video e audio passati dal telefono come in relayed, più la master ridotta. null se una delle due non si legge
+    private fun withAudio(variant: AudioVariant, headers: List<Pair<String, String>>): String? = try {
+        val video = relayed(variant.video, headers)?.first
+        val audio = video?.let { relayed(variant.audio, headers)?.first }
+        val ip = localIp()
+        if (video == null || audio == null || ip == null) null else {
+            val path = "a${System.currentTimeMillis()}.m3u8"
+            relay.put(path, variant.master(video, audio).toByteArray(), "application/vnd.apple.mpegurl")
+            "http://$ip:${relay.port()}/$path"
+        }
+    } catch (e: Exception) {
+        null
     }
 
     // Una traccia della master: la sua playlist e tutti i pezzi, uniti in un file. null se non si legge
