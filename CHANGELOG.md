@@ -9,6 +9,10 @@ elenco diventa la descrizione della release. Prima della PR `develop` → `main`
 
 ## 2.7.0
 
+- **Fire TV o altro dispositivo**: al primo avvio l'app chiede su cosa gira Kodi (Fire TV, Android TV o Google TV,
+  oppure PC, Raspberry Pi, Xbox…) e adatta le spiegazioni. Su un altro dispositivo spariscono le funzioni che passano
+  dal debug ADB (accensione della TV, log di Kodi, timer che spegne la TV). Si cambia in *⋮ → Impostazioni →
+  Dispositivo*; chi aveva già l'app resta su Fire TV.
 - **Più Kodi in casa**: in *⋮ → Impostazioni → Aggiungi un altro Kodi* ne salvi più di uno, ognuno con il suo nome
   ("Salotto", "Camera") e le sue credenziali. Tenendo premuta la barra di Kodi in fondo (o il riquadro di Kodi nella
   pagina iniziale) scegli a quale mandare i video; *Cerca in rete* aggiunge con un tocco quelli che si annunciano.

@@ -89,7 +89,7 @@ To do **once only**, with the Fire TV remote. The detailed steps to install Kodi
 <p align="center"><img src="img/en/configura.gif" width="640" alt="Animation: the Where is Kodi? window finds Kodi, you tap it and save; the Kodi bar shows up at the bottom"></p>
 
 1. **Open Kodi on the TV** (it must be on to be found).
-2. **Open Couch Cast** on the phone. On first launch the **Where is Kodi?** window appears.
+2. **Open Couch Cast** on the phone. On first launch pick what Kodi runs on (**Fire TV**, **Android TV or Google TV**, **Other device**), then the **Where is Kodi?** window appears.
 3. **Automatic** tab: the app says *"Looking for Kodi on the Wi-Fi…"* and after a
    few seconds shows what it found. Tap your Kodi and press **Save**.
 4. If it finds nothing, use the **Manual** tab and type `IP:port`, for example `192.168.1.50:8080`.

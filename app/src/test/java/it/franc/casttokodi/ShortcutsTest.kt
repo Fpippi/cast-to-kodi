@@ -32,6 +32,8 @@ class ShortcutsTest {
     fun senzaSerieOSenzaKodi() {
         assertEquals(listOf(ShortcutKind.WAKE, ShortcutKind.REMOTE, ShortcutKind.QUEUE), appShortcuts(true, emptyList()).map { it.kind })
         assertTrue(appShortcuts(false, listOf(fireForce)).isEmpty())
+        // Kodi su un PC o un Raspberry: niente Accendi la TV
+        assertEquals(listOf(ShortcutKind.REMOTE, ShortcutKind.QUEUE), appShortcuts(true, emptyList(), canWake = false).map { it.kind })
     }
 
     @Test
