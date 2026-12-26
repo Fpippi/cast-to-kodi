@@ -185,9 +185,25 @@ class Streams(private val relay: Relay, private val localIp: () -> String?) {
         } catch (e: Exception) {
             null
         } else null
-        segmentNote(label, URL(first).host, method, conn.contentType, data, decrypted)
+        val probes = segmentRequestVariants(headers).joinToString("\n") { (name, variant) -> probeLine(name, first, variant) }
+        val cookie = if (headers.any { it.first.equals("Cookie", true) }) tr("Cookie per il CDN: sì", "Cookies for the CDN: yes") else tr("Cookie per il CDN: no", "Cookies for the CDN: no")
+        segmentNote(label, URL(first).host, method, conn.contentType, data, decrypted) + "\n" + cookie + "\n" + probes
     } catch (e: Exception) {
         "$label: ${e.message ?: e.javaClass.simpleName}"
+    }
+
+    // Lo stesso pezzo chiesto in un altro modo (vedi segmentRequestVariants): stato, tipo e se è MPEG-TS, primi 64 KB
+    private fun probeLine(name: String, url: String, headers: List<Pair<String, String>>): String = try {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.connectTimeout = 5000
+        conn.readTimeout = 5000
+        headers.forEach { (header, value) -> conn.setRequestProperty(header, value) }
+        val code = conn.responseCode
+        val data = (if (code in 200..299) conn.inputStream else conn.errorStream)?.use { it.readNBytes(65_536) } ?: ByteArray(0)
+        conn.disconnect()
+        probeNote(name, code, conn.contentType, data)
+    } catch (e: Exception) {
+        "$name: ${e.message ?: e.javaClass.simpleName}"
     }
 
     // Come download ma senza copie e con un limite: un pezzo troppo grosso non vale l'attesa
